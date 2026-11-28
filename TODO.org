@@ -1,0 +1,255 @@
+#+title: hf-shell migration backlog (AGS/Astal → Quickshell + Rust)
+#+todo: TODO NEXT WIP | DONE DROPPED
+#+startup: overview
+
+Reference implementation: branch =main= / tag =ags-final= (file names below
+refer to it). Tags: =:preserve:= existing behaviour to keep, =:new:= new
+capability, =:fix:= known AGS bug/quirk to resolve deliberately, =:infra:=
+infrastructure. "Depends:" lists hard prerequisites.
+
+* Implementation order
+1. M0 Foundations (done) → M1 Shell infrastructure.
+2. M2 Niri integration (needed by workspaces, panel auto-close, Slack, screen toolkit window scope).
+3. M3 Core widgets and M5 Rust data services in parallel.
+4. M4 Notifications & OSD (needs M1 popup windows, M3 audio for volume OSD).
+5. M6 CLI/keyboard commands grow with each feature; finish the set here.
+6. M7 New features (launcher, Goblins, morphing panels) — after M1 panels exist.
+7. M8 Quality and cut-over (nix-dots switches its flake input).
+
+* DONE M0 Foundations (Phase 1)                                       :infra:
+- [X] Branch =quickshell=, tag =ags-final=, AGS sources removed (=scripts/screen-toolkit= kept)
+- [X] Rust backend: tokio current_thread, single-instance =flock=, socket server
+- [X] Supervisor: spawn Quickshell, restart with backoff, PDEATHSIG, clean shutdown; crash handler disabled
+- [X] Protocol: NDJSON JSON-RPC 2.0; roles ui/cli; snapshot + per-topic change notifications; =ui.*= forwarding
+- [X] CLI: =run= (default), =status=, =ui ping=, =bar toggle|show|hide [--output]=, =counter …=, =--json=, exit codes
+- [X] config.toml compatibility (path, env, colours, opacity, outputs.primary, reset-on-invalid) with unit tests
+- [X] Config watch via parent dir, 100 ms debounce, only-on-change publishing
+- [X] Theme singleton with AGS-equivalent derived colours (alpha/shade formulas)
+- [X] Vertical bar per screen: namespace =hf-shell-bar=, left/top/bottom, exclusive, no keyboard; clock (=SystemClock= minutes)
+- [X] Counter demo widget (backend-owned state)
+- [X] Flake: package (no wrapper; paths baked in), devShell, checks; builds on nixos-26.05 (Quickshell 0.3.0) and unstable (0.3.2)
+- [X] README, AGENTS.md, this backlog
+
+* TODO M1 Shell infrastructure
+** TODO Panel / popup framework                                    :preserve:
+Depends: M0
+- [ ] Panels open beside the bar (AGS: popover positioned RIGHT, no arrow, offset 0), anchored to the triggering button
+- [ ] Panel content is lazy: created on open, destroyed on close (per-open state resets, e.g. capture menu choices)
+- [ ] Open animation: slide right ~140 ms, replayed on every open
+- [ ] Panel chrome: bold title (1rem left margin) + optional header-end widget; =PanelSection= with small bold title, raised background (=Theme.panelRaisedBg=), 0.375rem radius, inset shadow (=Theme.panelSectionShadow=), 1rem padding; most panels ≥ 25rem wide, 1.25rem padding
+- [ ] Only one panel open at a time (AGS relied on GTK popover autohide); clicking outside closes
+- [ ] Panels use the bar's blur: niri =popups= block applies to xdg popups of =hf-shell-bar=. Decide: Quickshell =PopupWindow= (xdg popup, keeps blur rule) vs separate layer surface (needs own namespace + nix-dots rule). Prefer popups for compatibility
+- [ ] Dropdown/select component (AGS =Select.tsx=): don't fire on programmatic changes; defer model updates while open
+** TODO Keyboard focus and closing rules                             :preserve:
+Depends: panel framework, M2 (for niri events)
+- [ ] Keyboard focus only while a panel is open (AGS keymode NONE ↔ ON_DEMAND per bar window) → =WlrLayershell.keyboardFocus= OnDemand while open
+- [ ] Escape closes all panels (from bar, panel and nested popups)
+- [ ] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible
+- [ ] Close all panels before actions that need a keyboard grab elsewhere (NM secret prompt, screen toolkit selection)
+** TODO Multi-monitor lifecycle                                      :preserve:
+- [ ] Verify hotplug: bars appear/disappear with outputs (Quickshell =Variants= over =Quickshell.screens=); AGS had 500 ms debounce + 8 retries for monitors without connector — check whether Quickshell needs anything similar
+- [ ] Primary output resolution in one place (backend or UI singleton): settings-panel choice → first connected of =[outputs] primary= → first screen; recompute on config/output changes
+- [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes (recreate only when the primary key changes)
+- [ ] Per-monitor widgets: workspaces, workspace apps, notification button panel placement, screen toolkit pins
+** TODO Icons and fonts                                              :preserve:
+- [ ] =HF_SHELL_ICON_THEME= (default Papirus-Dark). =//@ pragma IconTheme= is static: options are a generated root QML file with the pragma, or setting the theme via Qt platform theme/env. Verify what works in 0.3.0
+- [ ] Bundle fallback icon themes (AGS wrapper prefixed =XDG_DATA_DIRS= with adwaita + hicolor)
+- [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly)
+- [ ] Silence or fix =qt.qpa.services= portal warning "Could not register app ID org.quickshell" (=//@ pragma AppId=, desktop file?)
+** TODO Theme completeness                                           :preserve:
+- [ ] Port remaining derived roles as widgets need them (workspace empty, danger bg/hover, graph bg) — already defined in =Theme.qml=; verify visually against AGS screenshots
+- [ ] Font family/size parity with GTK defaults; button metrics (1.5×1.75rem, 0.25rem radius); badges (0.58rem bold pill, −0.25rem offset)
+- [ ] Hover/active states: hover = =surfaceHover= + border; active = =surfaceRaised= + primary border/text
+
+* TODO M2 Niri integration (Rust)
+** TODO Niri IPC service                                             :preserve:
+Depends: M0
+- [ ] Socket discovery: =$NIRI_SOCKET= if connectable, else scan =$XDG_RUNTIME_DIR/niri.*.sock= preferring =niri.$WAYLAND_DISPLAY.*=
+- [ ] Persistent event-stream connection (=EventStream=) + separate request connection; reconnect with backoff; degrade gracefully (empty workspaces) when niri is absent
+- [ ] State model: outputs, workspaces (idx, output, is_active, is_focused, is_urgent, windows), windows (app_id, title, workspace, layout position, is_focused, is_floating)
+- [ ] Publish fine-grained topics (e.g. =state.niri.workspaces=, =state.niri.windows=) only on change
+- [ ] Commands: focus workspace, focus window (=niri.focus_workspace=, =niri.focus_window=)
+- [ ] Consider the =niri-ipc= crate (matches niri's own types) vs hand-written serde types
+- [ ] Remove the counter demo (service, widget, CLI, protocol constants) once this service uses the same pattern :infra:
+** TODO Workspaces widget (per monitor)                              :preserve:
+Depends: Niri IPC service
+- [ ] Only workspaces of this output (all if connector unknown), sorted by idx
+- [ ] Pill buttons, no label; click focuses
+- [ ] Classes: focused/active (is_active, focused id, or is_focused) → primary, 2.25rem tall vs 1.125rem; urgent → danger; empty (no windows, not active) → secondary at 0.35; hover shades
+- [ ] Animate height/colour changes (new; cheap in QML)                 :new:
+** TODO Workspace apps widget (per monitor)                          :preserve:
+Depends: Niri IPC service, icon lookup
+- [ ] Windows of this output's active workspace (is_active → focused id → is_focused)
+- [ ] Order by =layout.pos_in_scrolling_layout= (column, row), then window id; floating last
+- [ ] 18px icon buttons; click focuses window; tooltip title → app_id; =focused= class
+- [ ] Icon lookup: =DesktopEntries.heuristicLookup= / byId (lowercased id without =.desktop=, or WM class), include NoDisplay entries; fallback app icon → raw app_id → =application-x-executable=
+** TODO Evaluate Quickshell protocol-level support                     :infra:
+- [ ] Niri advertises =ext-workspace-v1= and =wlr-foreign-toplevel=: =Quickshell.WindowManager= / =ToplevelManager= could cover basics without IPC. Decide per widget; niri IPC still needed for column/row layout and events
+
+* TODO M3 Core widgets
+** TODO Clock popover                                                :preserve:
+Depends: M1 panel framework
+- [ ] Click opens a calendar panel (AGS: plain =Gtk.Calendar=)
+** TODO Audio (Quickshell.Services.Pipewire)                         :preserve:
+Depends: M1
+- [ ] Bar: speaker icon (symbolic; muted icon when muted) + percent label; tooltip "Volume NN%" / "Muted NN%"
+- [ ] Scroll: ±5 %, clamped 0–150 %, skip changes < 0.005
+- [ ] Panel "Sound" / "Devices": Output and Input sections; header with icon, description, percent, mute toggle (danger tint when muted)
+- [ ] Device dropdown sorted by label, duplicate labels suffixed "(node name)"; "No devices" empty state; selecting sets default
+- [ ] Device profile dropdown: available profiles only, available-first then priority; hidden if ≤ 1 profile. Check Quickshell Pipewire exposes profiles — if not, backend (=pw-cli= / WirePlumber D-Bus) :infra:
+- [ ] Slider 0–1.5, step 0.01
+- [ ] =PwObjectTracker= for live volume/mute of default sink/source
+** TODO Power (Quickshell.Services.UPower)                           :preserve:
+- [ ] Hidden without a present battery
+- [ ] Icon + percent; classes: charging; ≤10 % critical (danger text+bg); ≤20 % low (danger); ≤50 % medium (warning); else high
+- [ ] Tooltip "Battery NN%", Charging/On battery, time to full/empty as =Xh Ym=; no click action
+** TODO Network                                                      :preserve:
+- [ ] Decide =Quickshell.Networking= (0.3.0, NetworkManager) vs Rust (zbus → NM) for gaps: VPN/WireGuard connections, saved-connection matching, add-and-activate :infra:
+- [ ] Bar: icon from primary connection (wifi strength / wired / offline); offline when networking disabled; "VPN"/"N VPN" label; tooltip status (+ " - VPN")
+- [ ] Status priority: Networking disabled → SSID → "Ethernet: <id>" → Wi-Fi unavailable → Wi-Fi disabled → Not connected
+- [ ] Toolbar: Wi-Fi switch (disabled when networking off / no device), rescan, settings launcher (first of nm-connection-editor, gnome-control-center network, systemsettings kcm_networkmanagement)
+- [ ] Ethernet section: "Ethernet connected on <iface>" or empty state
+- [ ] Wi-Fi list: one entry per SSID (strongest AP, live strength re-sort), active first → strength → name; row status "Connected" or "NN% signal - Secured/Open - Known"; scroll after 3.5 rows
+- [ ] Connect known SSID via saved connection; unknown via add-and-activate letting NM secret agent prompt — close panels first; disconnect
+- [ ] VPN list: saved =vpn= + =wireguard=, active first then name; "Connected on <iface>"/"Disconnected"; connect/disconnect; scroll after 2.5 rows
+- [ ] Coalesce list refreshes on connection add/remove signals
+** TODO Bluetooth (Quickshell.Bluetooth)                             :preserve:
+- [ ] Bar: active/disabled icon + connected-count label; tooltip variants (N connected / disabled / unavailable)
+- [ ] Panel subtitle: Known devices / Adapter powered off / Adapter unavailable
+- [ ] Toolbar: count, power switch (disabled without adapter), manager launcher (blueman-manager, overskride, blueberry, gnome-control-center bluetooth, systemsettings kcm_bluetooth)
+- [ ] Paired devices only, sorted alias → name → address; hidden list when powered off; empty states
+- [ ] Row: Connecting/Disconnected/Connected/"Connected, NN% battery"; connect/disconnect (disabled while connecting); log errors
+- [ ] Headset profile dropdown for connected devices: PipeWire device matched by =api.bluez5.address=; profiles matching a2dp|handsfree|headset|hfp|hsp, labelled Music:/Handsfree:, unavailable marked; no-op on unavailable/current; disabled "No audio profile" without match
+- [ ] Adapter add/remove refresh (AGS needed idle refresh because of signal ordering)
+** TODO System tray (Quickshell.Services.SystemTray)                 :preserve:
+Depends: M1 primary output, panel framework
+- [ ] Only on the primary output's bar; hidden when empty; 1.5rem top margin
+- [ ] Sort by label (tooltip → title → id); 18px icon; tooltip
+- [ ] Left click =activate=; right click shows the dbusmenu (=QsMenuOpener= / =display()=); menu counts as a panel (Escape/niri close)
+- [ ] No middle-click/scroll in AGS — consider adding =secondaryActivate=/scroll :new:
+** TODO Settings panel                                               :preserve:
+Depends: M1 primary output
+- [ ] Gear button → "Settings" → "Displays": "Primary monitor" dropdown: "Automatic (<current>)", connected outputs "<model> (<connector>)", stale setting "<connector> (disconnected)"
+- [ ] Setting overrides =[outputs] primary=; owned by backend
+- [ ] Persist the choice (AGS kept it in memory only) — decide; if persisted, store under =$XDG_STATE_HOME/hf-shell/= :fix:
+** TODO Bar layout parity                                            :preserve:
+- [ ] Top: clock, notification button, Slack, workspace apps, tray (primary); centre: workspaces; bottom: screen toolkit, capture stop, system monitor, network, bluetooth, sound, power, settings
+
+* TODO M4 Notifications and OSD
+** TODO Notification server (Quickshell.Services.Notifications)      :preserve:
+Depends: M1 primary output
+- [ ] Own =org.freedesktop.Notifications=; =keepOnReload= so UI restarts don't drop notifications (backend can't hold D-Bus objects; check what survives a UI restart) :infra:
+- [ ] History: newest first, cap 80; same id replaces and moves to top; snapshot fields (app name/icon, summary, body, desktop entry, image, urgency, actions); =read= / =resolved= flags; record survives release
+- [ ] DND toggle. AGS drops notifications entirely while DND — decide: store silently instead :fix:
+- [ ] Popups: max 5 newest-first, drop oldest; timeouts low 6 s, normal 10 s, critical never; app =expire_timeout= ignored
+- [ ] Countdown pauses while hovered or user idle (≥ 60 s, only after activity seen). AGS used =org.freedesktop.ScreenSaver.GetSessionIdleTime= (likely absent on niri) → use =IdleMonitor= (ext-idle-notify) :fix:
+- [ ] On expiry: remove popup, keep record; AGS does not dismiss at the daemon — decide :fix:
+- [ ] =resolved= (closed by app) removes popup, keeps record
+- [ ] Popup window: primary output, overlay layer, top-right, exclusion ignore, 1.5rem margin; visible only with popups or active OSD; OSD card above popups. Pick a namespace (e.g. =hf-shell-notifications=) and document it
+** TODO Notification card                                            :preserve:
+- [ ] 384px, shadow, hover background; urgency styling (low muted no border; normal primary left border; critical danger left border)
+- [ ] Remaining-time level bar (popups with timeout) + close button
+- [ ] 32px image: image → app_icon → desktop entry icon → app_name icon → dialog-information; =file://= / absolute paths load as files
+- [ ] Title summary → app name → "Notification" (≤3 lines, wrap); body with HTML stripped (≤3 lines), hidden when empty
+- [ ] Actions stacked vertically, =default= filtered out; action marks read and invokes, keeps popup
+- [ ] Invoke =default= action on card click (AGS: nothing happens) :fix:
+- [ ] Close: popup → mark read, dismiss at daemon, keep record; centre → dismiss and delete record
+** TODO Notification button and centre                               :preserve:
+- [ ] Bar icon + red unread badge (hidden at 0)
+- [ ] Opening marks all read but keeps opened-while-unread ones styled/sectioned as unread until closed
+- [ ] Sections Critical / Normal / Low (unread) then History; hidden when empty; empty state ("No notifications", 42px icon, 220px tall)
+- [ ] Height budget: max 70 % monitor height − 112px chrome − 28px per section gap; each section min 96px + share proportional to count; sections scroll independently
+- [ ] Header: "Notifications (N)", DND toggle (primary when on), "Clear history" (clears records + popups, no daemon dismiss), close
+** TODO OSD                                                          :preserve:
+Depends: M3 audio, popup window
+- [ ] Volume and mic OSD from default sink/source volume/mute changes (> 0.005 or mute flip); default-device switches don't trigger (re-baseline); suppress first 1.5 s after start
+- [ ] Brightness OSD: first =/sys/class/backlight/*= with max > 0; watch with inotify in the backend instead of 250 ms polling; first reading is baseline :fix:
+- [ ] Label-only OSD for screen capture events
+- [ ] Card: 32px icon, label ("Volume 45%", "Muted", "Microphone muted", "Brightness 70%"), 0.5rem primary level bar clamped 0..1, shown 1400 ms, replaced and restarted by new events
+- [ ] Re-detect backlight device on hotplug (AGS cached forever) :fix:
+
+* TODO M5 Rust data services
+** TODO System monitor service                                       :preserve:
+Depends: M0
+- [ ] One shared 1 s sampler in the backend (AGS ran one per bar sharing global history and never stopped them) :fix:
+- [ ] CPU % from =/proc/stat= deltas; memory from MemTotal − MemAvailable; load average; process count from =/proc/loadavg=; uptime "Xd Yh" / "Xh Ym" / "Xm"
+- [ ] CPU temperature: hwmon (name ∋ coretemp|k10temp|zenpower|cpu|acpi, or label ∋ tctl|tdie|tccd|package|core|cpu) else thermal zones (type ∋ x86_pkg_temp|cpu|k10temp|coretemp|acpitz); max of readings; millidegree normalisation
+- [ ] 90-sample histories for CPU, temperature, memory
+- [ ] Only sample while someone needs it? (bar always shows values → keep 1 s, but skip history publishing when no panel open) :new:
+** TODO System monitor widget                                        :preserve:
+Depends: system monitor service, M1 panels
+- [ ] Bar: 3 stacked rows CPU %, memory %, temperature "NN°" with thermometer glyph; danger when CPU > 70, mem > 70, temp ≥ 70; tooltip "CPU x% · Temp y° · Memory z%"
+- [ ] Panel "System Monitor" / "Live": CPU (usage, load, blue graph), CPU Temperature ("Package", orange graph /100), Memory ("x% of Y GiB", used, available, purple graph), System (processes, uptime)
+- [ ] Graphs 280×82, 8px padding, gridlines 25/50/75 %, filled area + 2px line; hover crosshair + dot + tooltip
+** TODO Slack unread service                                         :preserve:
+Depends: M2 (window presence), M3 tray (fallback)
+- [ ] Visible only when a niri window's app_id/title contains the word "slack" (tray items deliberately ignored for visibility)
+- [ ] Source: =$XDG_CONFIG_HOME/Slack/storage/root-state.json=; watch with inotify instead of 5 s polling :fix:
+- [ ] Per team =webapp.teams[id].unreads= (or 1 if only =showBullet=), =unreadHighlights=; names/order from =workspaces[id]=; total = sum
+- [ ] Fallback when unreadable: max number parsed from Slack tray items + window titles (patterns: "(N)", "N unread|notifications|mentions|messages|new items", reverse order, bare "unread" = 1, "no|0 unread" = 0; tray text with "unread"+"notification" when a Slack window exists)
+- [ ] Badge (primary pill, > 0), tooltip per workspace "Name: N unread, M highlights" or "Slack: N unread"
+- [ ] Click: focus Slack window, else activate Slack tray item; icon from desktop entry "slack"
+** TODO Screen toolkit                                               :preserve:
+Depends: M1 panels, M2 (window geometry), M4 OSD
+- [ ] Keep =scripts/screen-toolkit= initially; install it and its runtime deps (grim, slurp, satty, hyprpicker, imagemagick, tesseract, zbar, curl, wl-clipboard, wl-screenrec/wf-recorder, gifski, ffmpeg, zenity, libnotify, xdg-utils, jq) on its PATH; drop unused =swappy= :infra:
+- [ ] Env: =SCREEN_TOOLKIT_SCREENSHOT_DIR= (~/Pictures/Screenshots), =SCREEN_TOOLKIT_VIDEO_DIR= (~/Videos), =SCREEN_TOOLKIT_FILENAME_FORMAT= (%Y-%m-%d_%H-%M-%S), =SCREEN_TOOLKIT_OCR_LANG= (eng)
+- [ ] Panel "Screen Toolkit": Screenshot (Annotate, Full Screen, Window, Measure), Pin (Region, Image), Analyze (Color, Palette, OCR, QR, Lens); every action closes panels then shows a label OSD
+- [ ] Pinned image windows: normal toplevel, 420×280 default, resizable, min 240×160, header with basename + close; on the bar's monitor
+- [ ] Capture submenu: format MP4/GIF, area Region/Window/Full, duration Manual/10/30/60 s; choices reset per open; Start → OSD "Recording [Ns ]<scope> <FMT>"
+- [ ] Recording state owned by the backend (pid/meta in =$XDG_STATE_HOME/hf-shell/screen-toolkit/=), pushed to UI; stop button (danger tint, "Stop recording (m:ss)") without per-bar 1 s =status= polling :fix:
+- [ ] Window scope on niri (AGS used =hyprctl activewindow=, broken) → geometry from niri IPC :fix:
+- [ ] Lens uploads to uguu.se — keep, but make it explicit in the UI (privacy) :preserve:
+- [ ] Later: move script logic into Rust where it simplifies state handling :new:
+- [ ] Clean up leftover =~/.local/state/hf-shell/translucent-backgrounds= (unused since the opacity setting) :infra:
+
+* TODO M6 CLI and keyboard-driven interaction
+Depends: the feature each command controls
+- [ ] =hf-shell panel toggle|open|close <name> [--output]= (clock, notifications, sound, network, bluetooth, system, screen-toolkit, settings) :new:
+- [ ] =hf-shell panel close-all= :new:
+- [ ] =hf-shell launcher [toggle|open|close]= :new:
+- [ ] =hf-shell notifications toggle|clear|dnd [on|off|toggle]= :new:
+- [ ] =hf-shell osd volume|brightness= (for keybinds that change volume via wpctl) :new:
+- [ ] =hf-shell screen <action>= (screenshot/annotate/ocr/record/stop) :new:
+- [ ] =hf-shell reload= (re-read config), =restart-ui=, =quit= :new:
+- [ ] =hf-shell subscribe <topic>= streaming state as JSON lines (scripts, status bars) :new:
+- [ ] Shell completions (=clap_complete=) installed by the package :new:
+- [ ] Target panel output: default to the focused niri output when =--output= is omitted :new:
+- [ ] Keyboard navigation inside panels (arrows/tab/enter) and focus handling :new:
+- [ ] Document niri bind examples in README; replace =Mod+Shift+Escape= pkill bind in nix-dots with =hf-shell restart-ui= :new:
+
+* TODO M7 New features
+** TODO Application launcher                                              :new:
+Depends: M1 panels/keyboard focus, M6 launcher command
+- [ ] =DesktopEntries.applications=; fuzzy search (QML for small lists, or backend ranking with usage frequency persisted in =$XDG_STATE_HOME=)
+- [ ] Keyboard-first: opens with focus, arrows/enter/escape, =Exclusive= keyboard focus while open
+- [ ] Launch via =DesktopEntry.execute()= or niri =spawn= (so apps get the right environment/activation token)
+- [ ] Replace fuzzel bind (=Mod+D=) in nix-dots once on par
+** TODO Goblins integration                                               :new:
+Depends: M0 service pattern, M1 panels
+- [ ] Rust client using the =goblins-protocol= / =goblins-jsonrpc= crates from =~/code/goblins= (flake input or git dependency)
+- [ ] Persistent connection with reconnect; state: running goblins, pending package/host-command requests
+- [ ] Bar indicator with pending-approval badge; panel to approve/deny; notifications for new requests
+- [ ] CLI: =hf-shell goblins approve|deny <id>=
+** TODO Animated morphing panels                                          :new:
+Depends: M1 panel framework
+- [ ] Custom shapes (=Shape= / =ShapePath=) so panels grow out of the bar edge
+- [ ] Morph between panels when switching (size/position animation instead of close+open)
+- [ ] Keep input/exclusive regions correct during animation (=mask=), and blur region via =BackgroundEffect= if niri rules are not enough
+- [ ] Respect a "reduced motion" setting in config.toml (=[appearance] animations=) :new:
+
+* TODO M8 Quality, validation and cut-over
+** TODO Performance                                                       :infra:
+- [ ] Measure idle wakeups/CPU of both processes (=powertop=/=perf trace=); target: no periodic wakeups except the clock and the system monitor sampler
+- [ ] Check no broad re-renders: per-topic notifications, no whole-model replacement for lists (use keyed updates / =ScriptModel=)
+- [ ] Memory baseline per monitor count
+** TODO Testing                                                           :infra:
+- [ ] Rust unit tests for every ported rule (sorting, thresholds, parsing)
+- [ ] Integration test: backend + fake UI client over the socket (exists for counter/ping; extend per service)
+- [ ] =qmllint= in =nix flake check= (needs Quickshell type info + =qs.*= import resolution, e.g. via Quickshell's generated =.qmlls.ini=/vfs)
+- [ ] Smoke test running Quickshell headless/nested (e.g. in a nested niri or cage) in CI if feasible
+** TODO Parity and cut-over
+- [ ] Side-by-side checklist against =ags-final= for every :preserve: item above
+- [ ] Decide each :fix: item explicitly (keep AGS behaviour or change it) and note it in README
+- [ ] Confirm nix-dots works by only changing the flake input (=github:hansffu/hf-shell/quickshell=, then =main=); keep =inputs.nixpkgs.follows=
+- [ ] nix-dots: keep layer rule =^hf-shell-bar$=; add rules for any new namespaces
+- [ ] Merge =quickshell= into =main=

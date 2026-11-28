@@ -1,5 +1,59 @@
 # just a bar ++ made for myself
 
+A vertical desktop shell for [Niri](https://github.com/YaLTeR/niri). The UI is
+[Quickshell](https://quickshell.org) (QML); a Rust backend owns configuration,
+state and custom integrations, and doubles as a CLI for keybindings.
+
+> **Migration in progress.** This branch replaces the AGS/Astal implementation
+> (still on `main` and tagged `ags-final`). It currently ships only the bar
+> with a clock; see [TODO.org](TODO.org) for the backlog.
+
+## Install
+
+The flake exposes `packages.x86_64-linux.default` (also `.hf-shell`). It runs
+on nixpkgs ≥ 26.05 (Quickshell ≥ 0.3.0), so `inputs.nixpkgs.follows` works.
+
+```nix
+inputs.hf-shell = {
+  url = "github:hansffu/hf-shell";
+  inputs.nixpkgs.follows = "nixpkgs";
+};
+# ...
+home.packages = [ inputs.hf-shell.packages.x86_64-linux.default ];
+```
+
+Start it from Niri:
+
+```nix
+programs.niri.settings.spawn-at-startup = [ { command = [ "hf-shell" ]; } ];
+```
+
+## CLI
+
+`hf-shell` with no arguments (or `hf-shell run`) starts the shell. Only one
+instance runs per socket; a second start exits with "already running".
+Every other subcommand talks to the running shell:
+
+| Command | Effect |
+| --- | --- |
+| `hf-shell status` | Version, uptime, config path, whether the UI is connected |
+| `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
+| `hf-shell ui ping` | Round-trip to the UI process |
+| `hf-shell counter get\|increment\|reset` | Demo of backend-owned state (temporary) |
+
+Add `--json` for machine-readable output. Exit codes: `0` success, `1` error,
+`2` shell not running or UI not connected.
+
+Niri keybinding example:
+
+```nix
+programs.niri.settings.binds."Mod+B".action.spawn = [ "hf-shell" "bar" "toggle" ];
+```
+
+If the UI process crashes or is killed (e.g. `pkill quickshell`), the backend
+restarts it with backoff and restores its state; killing `hf-shell` also stops
+the UI.
+
 ## Theming
 
 `hf-shell` loads bundled defaults, then watches `$XDG_CONFIG_HOME/hf-shell/config.toml` for runtime overrides. Set `HF_SHELL_THEME_CONFIG` to point at another TOML file.
@@ -24,41 +78,39 @@ on_accent = "#1c1f24"
 background_opacity = 0.8
 ```
 
+Colours are 6 or 8 hex digits (`RRGGBB` or `RRGGBBAA`); the `#` is optional. If any colour is invalid the whole theme falls back to the defaults and a warning is logged.
+
 `background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. Niri can blur these surfaces with a layer rule matching `^hf-shell-bar$` and its `popups` block.
 
 For Stylix/Home Manager, generate the color roles from `config.lib.stylix.colors` and set the opacity in the same file.
 
 ```nix
-{ config, lib, ... }:
+{ config, pkgs, ... }:
 
 let
   c = config.lib.stylix.colors;
-  colors = {
-    bg = c.base00;
-    surface = c.base01;
-    on_surface = c.base05;
-    border = c.base03;
-    fg = c.base05;
-    muted = c.base04;
-    primary = c.base0D;
-    secondary = c.base0E;
-    danger = c.base08;
-    warning = c.base0A;
-    on_accent = c.base00;
-  };
-  tomlColor = name: value: ''${name} = "#${value}"'';
+  toToml = pkgs.formats.toml { };
 in {
-  xdg.configFile."hf-shell/config.toml".text = ''
-    [colors]
-    ${lib.concatStringsSep "\n" (lib.mapAttrsToList tomlColor colors)}
-
-    [appearance]
-    background_opacity = 0.8
-  '';
+  xdg.configFile."hf-shell/config.toml".source = toToml.generate "config.toml" {
+    colors = {
+      bg = c.base00;
+      surface = c.base01;
+      on_surface = c.base05;
+      border = c.base03;
+      fg = c.base05;
+      muted = c.base04;
+      primary = c.base0D;
+      secondary = c.base0E;
+      danger = c.base08;
+      warning = c.base0A;
+      on_accent = c.base00;
+    };
+    appearance.background_opacity = 0.8;
+  };
 }
 ```
 
-Component states are derived inside the stylesheet. For example, active workspace uses `primary`, occupied workspace uses `secondary`, empty workspace uses transparent `secondary`, and hover colors are shaded from their base roles.
+Component states are derived from the base roles: for example, active workspace uses `primary`, occupied workspace uses `secondary`, empty workspace uses transparent `secondary`, and hover colors are shaded from their base roles.
 
 ## Primary output
 
@@ -69,15 +121,30 @@ Notification popups, the OSD, and the system tray go on one "primary" output. Li
 primary = ["DP-1", "HDMI-A-1"]
 ```
 
-Find connector names with `niri msg outputs`. If none of the listed outputs is connected (or the list is empty), popups use the first monitor GDK reports and the tray uses the first ready monitor. Changes to the file apply without restarting the shell.
+Find connector names with `niri msg outputs`. If none of the listed outputs is connected (or the list is empty), the first output is used. Changes to the file apply without restarting the shell.
 
-The settings panel (gear icon at the bottom of the bar) can also pick the primary monitor. That choice takes priority over the config list, is kept in memory only, and resets when the shell restarts.
+(The setting is read and published to the UI already; the widgets that use it are not migrated yet.)
 
-From Home Manager:
+## Environment
 
-```nix
-xdg.configFile."hf-shell/config.toml".source = toToml.generate "config.toml" {
-  colors = { ... };
-  outputs.primary = [ "DP-1" ];
-};
+| Variable | Purpose |
+| --- | --- |
+| `HF_SHELL_THEME_CONFIG` | Config file path (default `$XDG_CONFIG_HOME/hf-shell/config.toml`) |
+| `HF_SHELL_ICON_THEME` | Icon theme (default `Papirus-Dark`; not yet wired up in the Quickshell UI) |
+| `HF_SHELL_SOCKET` | Control socket (default `$XDG_RUNTIME_DIR/hf-shell/hf-shell.sock`); a different socket gives an independent instance |
+| `HF_SHELL_LOG` | Backend log filter, e.g. `debug` or `hf_shell::server=debug` (default `info`) |
+| `HF_SHELL_QML_DIR` | Run QML from this directory instead of the installed copy (development; enables hot reload) |
+| `HF_SHELL_QUICKSHELL` | Quickshell binary to run |
+
+## Development
+
+```sh
+nix develop
+cargo test
+cargo run                 # runs the QML from ./qml with hot reload
+nix build                 # packaged build (also runs the tests)
 ```
+
+`cargo run` uses `./qml` directly, so QML edits reload live; Rust changes need a restart. To try a build next to a running shell, give it its own socket: `HF_SHELL_SOCKET=/tmp/hf-dev.sock cargo run` (both bars will reserve space).
+
+Architecture and conventions are described in [AGENTS.md](AGENTS.md).

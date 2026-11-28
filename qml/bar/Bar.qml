@@ -1,0 +1,49 @@
+import QtQuick
+import Quickshell
+import Quickshell.Wayland
+import qs.services
+import qs.theme
+
+// Vertical bar on the left edge of one screen.
+PanelWindow {
+    id: bar
+
+    required property ShellScreen modelData
+
+    screen: modelData
+    visible: UiState.barVisible(modelData.name)
+
+    anchors {
+        top: true
+        bottom: true
+        left: true
+    }
+    implicitWidth: Theme.barWidth
+    exclusionMode: ExclusionMode.Auto
+    focusable: false
+    color: Theme.panelBg
+
+    // The namespace is part of the external contract: Niri layer rules
+    // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
+    WlrLayershell.namespace: "hf-shell-bar"
+    WlrLayershell.layer: WlrLayer.Top
+    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+    Column {
+        anchors {
+            top: parent.top
+            left: parent.left
+            right: parent.right
+            topMargin: 4
+        }
+        spacing: 4
+
+        Clock {
+            anchors.horizontalCenter: parent.horizontalCenter
+        }
+
+        Counter {
+            anchors.horizontalCenter: parent.horizontalCenter
+        }
+    }
+}

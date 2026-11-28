@@ -1,0 +1,221 @@
+//! Wire protocol shared by the backend, the Quickshell UI and the CLI.
+//!
+//! Transport: a Unix stream socket carrying newline-delimited JSON. Every line
+//! is one JSON-RPC 2.0 message (request, response or notification). The first
+//! message on a connection is a `hello` request declaring the client's role.
+//!
+//! The QML side of this contract lives in `qml/services/Backend.qml`. Keep the
+//! method names below and the handlers there in sync.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const JSONRPC: &str = "2.0";
+
+/// Method names. Convention: `domain.verb` for commands, `state.<topic>` for
+/// backend → UI state notifications.
+pub mod method {
+    /// client → backend, first message. Params: `{ "role": "ui" | "cli" }`.
+    pub const HELLO: &str = "hello";
+
+    // CLI → backend, answered by the backend.
+    pub const STATUS: &str = "status";
+    pub const COUNTER_GET: &str = "counter.get";
+    pub const COUNTER_INCREMENT: &str = "counter.increment";
+    pub const COUNTER_RESET: &str = "counter.reset";
+
+    /// Prefix for commands the backend forwards to the UI unchanged.
+    pub const UI_PREFIX: &str = "ui.";
+    /// CLI → backend → UI. Result: `{ "pong": true, "screens": [..] }`.
+    pub const UI_PING: &str = "ui.ping";
+    /// CLI → backend → UI. Params: `{ "action": "toggle"|"show"|"hide", "output": string|null }`.
+    pub const UI_BAR: &str = "ui.bar";
+
+    // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
+    pub const STATE_THEME: &str = "state.theme";
+    pub const STATE_OUTPUTS: &str = "state.outputs";
+    pub const STATE_COUNTER: &str = "state.counter";
+}
+
+/// Error codes. -32xxx below -32000 are JSON-RPC standard codes.
+pub mod code {
+    pub const PARSE_ERROR: i64 = -32700;
+    pub const INVALID_REQUEST: i64 = -32600;
+    pub const METHOD_NOT_FOUND: i64 = -32601;
+    pub const INVALID_PARAMS: i64 = -32602;
+    pub const UI_NOT_CONNECTED: i64 = -32000;
+    pub const UI_TIMEOUT: i64 = -32001;
+    pub const UI_DISCONNECTED: i64 = -32002;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Ui,
+    Cli,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct HelloParams {
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RpcError {
+    pub code: i64,
+    pub message: String,
+}
+
+impl RpcError {
+    pub fn new(code: i64, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} (code {})", self.message, self.code)
+    }
+}
+
+/// One JSON-RPC message. A single struct with optional fields keeps parsing
+/// tolerant; use [`Message::kind`] to classify it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Message {
+    #[serde(default)]
+    pub jsonrpc: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub params: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<RpcError>,
+}
+
+pub enum Kind<'a> {
+    Request { id: &'a Value, method: &'a str },
+    Notification { method: &'a str },
+    Response { id: &'a Value },
+    Invalid,
+}
+
+impl Message {
+    pub fn request(id: impl Into<Value>, method: &str, params: Option<Value>) -> Self {
+        Self {
+            jsonrpc: JSONRPC.into(),
+            id: Some(id.into()),
+            method: Some(method.into()),
+            params,
+            ..Default::default()
+        }
+    }
+
+    pub fn notification(method: &str, params: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC.into(),
+            method: Some(method.into()),
+            params: Some(params),
+            ..Default::default()
+        }
+    }
+
+    pub fn response(id: Value, result: Result<Value, RpcError>) -> Self {
+        let (result, error) = match result {
+            Ok(value) => (Some(value), None),
+            Err(error) => (None, Some(error)),
+        };
+        Self {
+            jsonrpc: JSONRPC.into(),
+            id: Some(id),
+            result,
+            error,
+            ..Default::default()
+        }
+    }
+
+    pub fn kind(&self) -> Kind<'_> {
+        match (&self.id, self.method.as_deref()) {
+            (Some(id), Some(method)) => Kind::Request { id, method },
+            (None, Some(method)) => Kind::Notification { method },
+            (Some(id), None) => Kind::Response { id },
+            (None, None) => Kind::Invalid,
+        }
+    }
+
+    /// The response payload as a `Result`.
+    pub fn into_result(self) -> Result<Value, RpcError> {
+        match self.error {
+            Some(error) => Err(error),
+            None => Ok(self.result.unwrap_or(Value::Null)),
+        }
+    }
+
+    /// Serialise as one protocol line, including the trailing newline.
+    pub fn to_line(&self) -> String {
+        let mut line = serde_json::to_string(self).expect("message serialises");
+        line.push('\n');
+        line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn classifies_messages() {
+        let req: Message =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","id":1,"method":"status"}"#).unwrap();
+        assert!(matches!(
+            req.kind(),
+            Kind::Request {
+                method: "status",
+                ..
+            }
+        ));
+
+        let note: Message =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","method":"counter.increment"}"#).unwrap();
+        assert!(matches!(
+            note.kind(),
+            Kind::Notification {
+                method: "counter.increment"
+            }
+        ));
+
+        let resp: Message =
+            serde_json::from_str(r#"{"jsonrpc":"2.0","id":3,"result":{"a":1}}"#).unwrap();
+        assert!(matches!(resp.kind(), Kind::Response { .. }));
+        assert_eq!(resp.into_result().unwrap(), json!({"a": 1}));
+    }
+
+    #[test]
+    fn serialises_without_empty_fields() {
+        let line = Message::notification(method::STATE_COUNTER, json!({"value": 2})).to_line();
+        assert_eq!(
+            line,
+            "{\"jsonrpc\":\"2.0\",\"method\":\"state.counter\",\"params\":{\"value\":2}}\n"
+        );
+    }
+
+    #[test]
+    fn error_response_round_trips() {
+        let msg = Message::response(
+            json!(7),
+            Err(RpcError::new(code::UI_NOT_CONNECTED, "no ui")),
+        );
+        let parsed: Message = serde_json::from_str(msg.to_line().trim()).unwrap();
+        assert_eq!(
+            parsed.into_result().unwrap_err().code,
+            code::UI_NOT_CONNECTED
+        );
+    }
+}

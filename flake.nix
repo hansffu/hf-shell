@@ -1,130 +1,80 @@
 {
-  description = "My Awesome Desktop Shell";
+  description = "hf-shell: a Niri desktop shell (Quickshell UI, Rust backend)";
 
-  inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
-    ags = {
-      url = "github:aylur/ags";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
+  inputs.nixpkgs.url = "github:nixos/nixpkgs/nixpkgs-unstable";
 
-    niri-gtk = {
-      url = "github:sameoldlab/niri-gtk";
-      inputs.nixpkgs.follows = "nixpkgs";
-    };
-  };
+  outputs =
+    { self, nixpkgs }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
+      inherit (pkgs) lib;
 
-  outputs = {
-    self,
-    nixpkgs,
-    ags,
-    niri-gtk,
-  }: let
-    system = "x86_64-linux";
-    pkgs = nixpkgs.legacyPackages.${system};
-    pname = "hf-shell";
-    entry = "app.ts";
+      cargoToml = lib.importTOML ./Cargo.toml;
+      quickshell = pkgs.quickshell;
 
-    astalPackages = with ags.packages.${system}; [
-      io
-      astal4 # or astal3 for gtk3
-      apps
-      battery
-      bluetooth
-      network
-      notifd
-      tray
-      wireplumber
-      niri-gtk.packages.${system}.niri
-    ];
+      hf-shell =
+        assert lib.assertMsg (lib.versionAtLeast quickshell.version "0.3.0")
+          "hf-shell needs quickshell >= 0.3.0 (found ${quickshell.version})";
+        pkgs.rustPlatform.buildRustPackage {
+          pname = "hf-shell";
+          inherit (cargoToml.package) version;
 
-    screenToolkitPackages = with pkgs; [
-      curl
-      ffmpeg
-      gifski
-      grim
-      hyprpicker
-      imagemagick
-      jq
-      libnotify
-      satty
-      slurp
-      swappy
-      tesseract
-      wf-recorder
-      wl-clipboard
-      wl-screenrec
-      xdg-utils
-      zbar
-      zenity
-    ];
+          src = lib.fileset.toSource {
+            root = ./.;
+            fileset = lib.fileset.unions [
+              ./Cargo.toml
+              ./Cargo.lock
+              ./src
+              ./qml
+            ];
+          };
+          cargoLock.lockFile = ./Cargo.lock;
 
-    bluetoothPackages = with pkgs; [
-      blueman
-    ];
+          # Baked-in defaults; HF_SHELL_QUICKSHELL / HF_SHELL_QML_DIR override
+          # them at runtime. No wrapper script, so the process tree stays
+          # hf-shell → quickshell.
+          env.HF_SHELL_DEFAULT_QUICKSHELL = lib.getExe quickshell;
+          preBuild = ''
+            export HF_SHELL_DEFAULT_QML_DIR="$out/share/hf-shell/qml"
+          '';
 
-    iconThemePackages = with pkgs; [
-      adwaita-icon-theme
-      hicolor-icon-theme
-    ];
+          postInstall = ''
+            mkdir -p $out/share/hf-shell
+            cp -r qml $out/share/hf-shell/qml
+          '';
 
-    extraPackages =
-      astalPackages
-      ++ screenToolkitPackages
-      ++ bluetoothPackages
-      ++ iconThemePackages
-      ++ [
-        pkgs.libadwaita
-        pkgs.libsoup_3
-      ];
-  in {
-    packages.${system} = {
-      default = pkgs.stdenv.mkDerivation {
-        name = pname;
-        src = ./.;
-
-        nativeBuildInputs = with pkgs; [
-          wrapGAppsHook3
-          gobject-introspection
-          ags.packages.${system}.default
-        ];
-
-        buildInputs = extraPackages ++ [pkgs.gjs];
-
-        dontWrapQtApps = true;
-
-        preFixup = ''
-          gappsWrapperArgs+=(
-            --prefix PATH : "${pkgs.lib.makeBinPath (screenToolkitPackages ++ bluetoothPackages)}"
-            --prefix XDG_DATA_DIRS : "${pkgs.lib.makeSearchPath "share" iconThemePackages}"
-          )
-        '';
-
-        installPhase = ''
-          runHook preInstall
-
-          mkdir -p $out/bin
-          mkdir -p $out/share
-          cp -r * $out/share
-          ags bundle ${entry} $out/bin/${pname} -d "SRC='$out/share'"
-
-          runHook postInstall
-        '';
+          meta = {
+            description = cargoToml.package.description;
+            mainProgram = "hf-shell";
+            platforms = lib.platforms.linux;
+          };
+        };
+    in
+    {
+      packages.${system} = {
+        default = hf-shell;
+        inherit hf-shell;
       };
-    };
 
-    devShells.${system} = {
-      default = pkgs.mkShell {
-        buildInputs = [
-          (ags.packages.${system}.default.override {
-            inherit extraPackages;
-          })
+      # The package build runs `cargo test`.
+      checks.${system}.default = hf-shell;
+
+      devShells.${system}.default = pkgs.mkShell {
+        inputsFrom = [ hf-shell ];
+        packages = with pkgs; [
+          cargo
+          rustc
+          clippy
+          rustfmt
+          rust-analyzer
+          quickshell
+          kdePackages.qtdeclarative # qmlls, qmllint, qmlformat
         ];
-
-        shellHook = ''
-          export XDG_DATA_DIRS="${pkgs.lib.makeSearchPath "share" iconThemePackages}:$XDG_DATA_DIRS"
-        '';
+        RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
+        HF_SHELL_QUICKSHELL = lib.getExe quickshell;
       };
+
+      formatter.${system} = pkgs.nixfmt;
     };
-  };
 }

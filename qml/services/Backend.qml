@@ -1,0 +1,126 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+import Quickshell.Io
+import qs.theme
+
+// Connection to the Rust backend (see src/protocol.rs for the contract).
+//
+// Newline-delimited JSON-RPC 2.0 over the Unix socket in $HF_SHELL_SOCKET.
+// The backend pushes `state.*` notifications (a snapshot after `hello`, then
+// only on change); this singleton maps them onto properties. CLI commands
+// arrive as `ui.*` requests and are answered from `requestHandlers`.
+//
+// Without $HF_SHELL_SOCKET (e.g. plain `qs -p qml`) the UI runs on defaults.
+Singleton {
+    id: root
+
+    readonly property string socketPath: Quickshell.env("HF_SHELL_SOCKET") || ""
+    readonly property bool connected: socket.connected
+
+    // Backend-owned state. Never assign these from UI code; send an event.
+    property int counter: 0
+    property var outputs: ({ primary: [] })
+
+    // Send a fire-and-forget event to the backend.
+    function notify(method: string, params: var): void {
+        root.send({ jsonrpc: "2.0", method: method, params: params ?? null });
+    }
+
+    function send(message: var): void {
+        if (!socket.connected) {
+            console.warn("hf-shell: backend not connected, dropping", message.method);
+            return;
+        }
+        socket.write(JSON.stringify(message) + "\n");
+        socket.flush();
+    }
+
+    // `ui.*` requests from the backend/CLI. Each returns a JSON-serialisable result.
+    readonly property var requestHandlers: ({
+        "ui.ping": params => ({
+            pong: true,
+            screens: Quickshell.screens.map(screen => screen.name)
+        }),
+        "ui.bar": params => UiState.applyBarAction(params.action, params.output ?? null)
+    })
+
+    readonly property var notificationHandlers: ({
+        "state.theme": params => Theme.apply(params),
+        "state.outputs": params => root.outputs = params,
+        "state.counter": params => root.counter = params.value
+    })
+
+    function handleLine(line: string): void {
+        let message;
+        try {
+            message = JSON.parse(line);
+        } catch (e) {
+            console.warn("hf-shell: invalid message from backend:", e);
+            return;
+        }
+
+        if (message.method === undefined)
+            return; // response (only `hello`), nothing to do
+
+        if (message.id === undefined) {
+            const handler = notificationHandlers[message.method];
+            if (handler)
+                handler(message.params);
+            else
+                console.debug("hf-shell: unhandled notification", message.method);
+            return;
+        }
+
+        const handler = requestHandlers[message.method];
+        if (!handler) {
+            root.send({ jsonrpc: "2.0", id: message.id, error: { code: -32601, message: "unknown method " + message.method } });
+            return;
+        }
+        try {
+            root.send({ jsonrpc: "2.0", id: message.id, result: handler(message.params ?? {}) ?? null });
+        } catch (e) {
+            root.send({ jsonrpc: "2.0", id: message.id, error: { code: -32603, message: String(e?.message ?? e) } });
+        }
+    }
+
+    Socket {
+        id: socket
+
+        path: root.socketPath
+        connected: root.socketPath !== ""
+
+        onConnectedChanged: {
+            if (connected) {
+                root.send({ jsonrpc: "2.0", id: 0, method: "hello", params: { role: "ui" } });
+            } else if (root.socketPath !== "") {
+                reconnect.restart();
+            }
+        }
+
+        parser: SplitParser {
+            onRead: line => root.handleLine(line)
+        }
+    }
+
+    // The backend is our parent process, so it normally outlives us. This is
+    // only a safety net for a dropped connection.
+    Timer {
+        id: reconnect
+
+        interval: 1000
+        onTriggered: {
+            if (!socket.connected) {
+                socket.connected = false;
+                socket.connected = true;
+                restart();
+            }
+        }
+    }
+
+    Component.onCompleted: {
+        if (root.socketPath === "")
+            console.warn("hf-shell: HF_SHELL_SOCKET is not set; running without the backend");
+    }
+}

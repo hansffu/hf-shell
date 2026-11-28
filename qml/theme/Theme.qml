@@ -1,0 +1,79 @@
+pragma Singleton
+
+import QtQuick
+import Quickshell
+
+// Runtime theme. Base roles come from the backend (`state.theme`, resolved
+// from config.toml); derived colours are computed here with the same formulas
+// the AGS stylesheet used, so Stylix palettes look the same.
+//
+// The defaults below mirror DEFAULT_COLORS in src/config.rs and only apply
+// until the first snapshot arrives.
+Singleton {
+    id: root
+
+    property color bg: "#1c1e24"
+    property color surface: "#1c1f24"
+    property color surfaceText: "#bbc2cf"
+    property color border: "#3f444a"
+    property color fg: "#bbc2cf"
+    property color muted: "#7f8490"
+    property color primary: "#51afef"
+    property color secondary: "#c678dd"
+    property color danger: "#ff6c6b"
+    property color warning: "#e5c07b"
+    property color accentText: "#1c1f24"
+
+    // [appearance] background_opacity, 0..1.
+    property real backgroundOpacity: 1
+
+    readonly property bool translucent: backgroundOpacity < 1
+    // Raised surfaces sit on the panel background; use a light tint when
+    // translucent to avoid stacking nearly opaque fills.
+    readonly property real raisedOpacity: translucent ? backgroundOpacity * 0.25 : 1
+
+    readonly property color panelBg: withAlpha(bg, backgroundOpacity)
+    readonly property color panelRaisedBg: withAlpha(shade(surface, 1.2), raisedOpacity)
+    readonly property color graphBg: withAlpha("#1c1e26", raisedOpacity)
+    readonly property color panelSectionShadow: Qt.rgba(0, 0, 0, backgroundOpacity * backgroundOpacity)
+    readonly property color surfaceHover: shade(surface, 1.12)
+    readonly property color surfaceRaised: shade(surface, 1.2)
+    readonly property color primaryHover: shade(primary, 1.15)
+    readonly property color secondaryHover: shade(secondary, 1.15)
+    readonly property color workspaceEmpty: withAlpha(secondary, 0.35)
+    readonly property color dangerBg: withAlpha(danger, 0.16)
+    readonly property color dangerBgHover: withAlpha(danger, 0.24)
+
+    // Metrics (1rem = 16px in the AGS stylesheet).
+    readonly property int barWidth: 24
+    readonly property int buttonHeight: 28
+    readonly property int radius: 4
+    readonly property int fontSize: 12
+
+    function apply(theme: var): void {
+        const c = theme.colors;
+        bg = c.bg;
+        surface = c.surface;
+        surfaceText = c.on_surface;
+        border = c.border;
+        fg = c.fg;
+        muted = c.muted;
+        primary = c.primary;
+        secondary = c.secondary;
+        danger = c.danger;
+        warning = c.warning;
+        accentText = c.on_accent;
+        backgroundOpacity = theme.background_opacity;
+    }
+
+    // GTK alpha(): multiply the colour's alpha.
+    function withAlpha(c: color, factor: real): color {
+        return Qt.rgba(c.r, c.g, c.b, c.a * factor);
+    }
+
+    // GTK shade(): scale HSL lightness and saturation by `factor`, clamped.
+    function shade(c: color, factor: real): color {
+        const clamp = v => Math.max(0, Math.min(1, v));
+        return Qt.hsla(Math.max(0, c.hslHue), clamp(c.hslSaturation * factor), clamp(c.hslLightness * factor), c.a);
+    }
+}
