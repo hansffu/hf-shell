@@ -22,6 +22,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::config::Config;
 use crate::protocol::{HelloParams, Kind, Message, Role, RpcError, code, method};
 use crate::services::counter::Counter;
+use crate::services::outputs::resolve_primary;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
@@ -44,6 +45,8 @@ struct UiLink {
     tx: mpsc::UnboundedSender<String>,
     pending: HashMap<u64, Reply>,
     next_id: u64,
+    /// Screens this UI reported (`ui.screens`); empty until the first report.
+    screens: Vec<String>,
 }
 
 impl Shared {
@@ -65,6 +68,20 @@ impl Shared {
 
     fn ui_connected(&self) -> bool {
         self.ui.lock().unwrap().is_some()
+    }
+
+    /// Screens reported by the current UI connection.
+    fn screens(&self) -> Vec<String> {
+        self.ui
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|link| link.screens.clone())
+            .unwrap_or_default()
+    }
+
+    fn primary_output(&self) -> Option<String> {
+        resolve_primary(&self.config.borrow().outputs.primary, &self.screens())
     }
 }
 
@@ -165,6 +182,7 @@ async fn ui_session(
         tx: tx.clone(),
         pending: HashMap::new(),
         next_id: 1,
+        screens: Vec::new(),
     });
     if previous.is_some() {
         tracing::warn!("a new UI connected; replacing the previous UI connection");
@@ -188,14 +206,28 @@ async fn ui_session(
         method::STATE_OUTPUTS,
         json!(config.outputs),
     ));
+    // Unconditional, even when null: this UI has reported no screens yet.
+    let mut sent_primary = resolve_primary(&config.outputs.primary, &[]);
+    send(primary_message(&sent_primary));
     send(counter_message(*counter_rx.borrow_and_update()));
     let mut sent = config;
+    let mut push_primary = |config: &Config, screens: &[String]| {
+        let primary = resolve_primary(&config.outputs.primary, screens);
+        if primary != sent_primary {
+            send(primary_message(&primary));
+            sent_primary = primary;
+        }
+    };
 
     // Incremental updates, per topic, only on change.
     loop {
         tokio::select! {
             line = lines.next_line() => match line {
-                Ok(Some(line)) => handle_ui_line(&line, conn, &shared),
+                Ok(Some(line)) => {
+                    if let Some(screens) = handle_ui_line(&line, conn, &shared) {
+                        push_primary(&sent, &screens);
+                    }
+                }
                 Ok(None) => break,
                 Err(err) => {
                     tracing::warn!(%err, "UI connection read error");
@@ -209,6 +241,7 @@ async fn ui_session(
                 }
                 if config.outputs != sent.outputs {
                     send(Message::notification(method::STATE_OUTPUTS, json!(config.outputs)));
+                    push_primary(&config, &shared.screens());
                 }
                 sent = config;
             },
@@ -234,12 +267,18 @@ fn counter_message(value: u64) -> Message {
     Message::notification(method::STATE_COUNTER, json!({ "value": value }))
 }
 
-fn handle_ui_line(line: &str, conn: u64, shared: &Shared) {
+fn primary_message(name: &Option<String>) -> Message {
+    Message::notification(method::STATE_PRIMARY_OUTPUT, json!({ "name": name }))
+}
+
+/// Handle one line from the UI connection `conn`. Returns the new screen list
+/// when the (still current) UI reported its screens.
+fn handle_ui_line(line: &str, conn: u64, shared: &Shared) -> Option<Vec<String>> {
     let msg: Message = match serde_json::from_str(line) {
         Ok(msg) => msg,
         Err(err) => {
             tracing::warn!(%err, "invalid message from UI");
-            return;
+            return None;
         }
     };
     match msg.kind() {
@@ -248,9 +287,29 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) {
         } => {
             shared.counter.increment();
         }
+        Kind::Notification {
+            method: method::UI_SCREENS,
+        } => {
+            let screens: Vec<String> = match msg
+                .params
+                .as_ref()
+                .and_then(|p| p.get("names"))
+                .map(|names| serde_json::from_value(names.clone()))
+            {
+                Some(Ok(screens)) => screens,
+                _ => {
+                    tracing::warn!("ui.screens without a list of names");
+                    return None;
+                }
+            };
+            let mut ui = shared.ui.lock().unwrap();
+            let link = ui.as_mut().filter(|link| link.conn == conn)?;
+            link.screens = screens.clone();
+            return Some(screens);
+        }
         Kind::Notification { method } => tracing::debug!(method, "ignoring UI notification"),
         Kind::Response { id } => {
-            let Some(id) = id.as_u64() else { return };
+            let id = id.as_u64()?;
             let reply = {
                 let mut ui = shared.ui.lock().unwrap();
                 ui.as_mut()
@@ -277,6 +336,7 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) {
         }
         Kind::Invalid => tracing::warn!("invalid message from UI"),
     }
+    None
 }
 
 /// Forward a request to the UI and wait for its answer.
@@ -371,6 +431,7 @@ async fn dispatch_cli(
             "pid": std::process::id(),
             "uptime_secs": shared.started.elapsed().as_secs(),
             "ui_connected": shared.ui_connected(),
+            "primary_output": shared.primary_output(),
             "config_path": shared.config_path,
             "socket_path": shared.socket_path,
         })),
@@ -433,27 +494,149 @@ mod tests {
         }
     }
 
-    async fn start() -> (tempfile::TempDir, std::path::PathBuf) {
+    struct Harness {
+        _dir: tempfile::TempDir,
+        socket: std::path::PathBuf,
+        config: watch::Sender<Config>,
+    }
+
+    async fn start() -> Harness {
         let dir = tempfile::tempdir().unwrap();
         let socket = dir.path().join("test.sock");
         let listener = UnixListener::bind(&socket).unwrap();
-        let (_tx, config) = watch::channel(Config::default());
-        let shared = Arc::new(Shared::new(config, "config.toml".into(), socket.clone()));
+        let (config, config_rx) = watch::channel(Config::default());
+        let shared = Arc::new(Shared::new(config_rx, "config.toml".into(), socket.clone()));
         tokio::spawn(serve(listener, shared));
-        (dir, socket)
+        Harness {
+            _dir: dir,
+            socket,
+            config,
+        }
+    }
+
+    const SNAPSHOT: [&str; 4] = [
+        method::STATE_THEME,
+        method::STATE_OUTPUTS,
+        method::STATE_PRIMARY_OUTPUT,
+        method::STATE_COUNTER,
+    ];
+
+    /// Read the snapshot sent after hello; returns the primary output it named.
+    async fn read_snapshot(ui: &mut Client) -> Value {
+        let mut primary = Value::Null;
+        for want in SNAPSHOT {
+            let msg = ui.recv().await;
+            assert_eq!(msg.method.as_deref(), Some(want));
+            if want == method::STATE_PRIMARY_OUTPUT {
+                primary = msg.params.unwrap()["name"].clone();
+            }
+        }
+        primary
+    }
+
+    async fn report_screens(ui: &mut Client, names: &[&str]) {
+        ui.send(Message::notification(
+            method::UI_SCREENS,
+            json!({ "names": names }),
+        ))
+        .await;
+    }
+
+    /// The next message must be a primary-output push naming `want`.
+    async fn expect_primary(ui: &mut Client, want: Value) {
+        let msg = ui.recv().await;
+        assert_eq!(msg.method.as_deref(), Some(method::STATE_PRIMARY_OUTPUT));
+        assert_eq!(msg.params.unwrap()["name"], want);
+    }
+
+    /// Proves nothing else was queued: a counter change arrives next.
+    async fn expect_no_push(ui: &mut Client, socket: &std::path::Path) {
+        let mut cli = Client::connect(socket, "cli").await;
+        cli.call(method::COUNTER_INCREMENT, None).await.unwrap();
+        assert_eq!(
+            ui.recv().await.method.as_deref(),
+            Some(method::STATE_COUNTER)
+        );
+    }
+
+    async fn status_primary(socket: &std::path::Path) -> Value {
+        let mut cli = Client::connect(socket, "cli").await;
+        cli.call(method::STATUS, None).await.unwrap()["primary_output"].clone()
     }
 
     #[tokio::test]
-    async fn ui_gets_snapshot_and_counter_updates() {
-        let (_dir, socket) = start().await;
-        let mut ui = Client::connect(&socket, "ui").await;
-        assert_eq!(ui.recv().await.method.as_deref(), Some(method::STATE_THEME));
+    async fn primary_output_follows_reported_screens() {
+        let h = start().await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        assert_eq!(read_snapshot(&mut ui).await, Value::Null);
+
+        report_screens(&mut ui, &["HDMI-A-1", "DP-1"]).await;
+        expect_primary(&mut ui, json!("HDMI-A-1")).await;
+        assert_eq!(status_primary(&h.socket).await, json!("HDMI-A-1"));
+
+        // Same result again: no push.
+        report_screens(&mut ui, &["HDMI-A-1", "DP-2"]).await;
+        expect_no_push(&mut ui, &h.socket).await;
+
+        report_screens(&mut ui, &[]).await;
+        expect_primary(&mut ui, Value::Null).await;
+    }
+
+    #[tokio::test]
+    async fn config_change_recomputes_primary_output() {
+        let h = start().await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut ui).await;
+        report_screens(&mut ui, &["HDMI-A-1", "DP-1"]).await;
+        expect_primary(&mut ui, json!("HDMI-A-1")).await;
+
+        h.config
+            .send_modify(|c| c.outputs.primary = vec!["DP-1".into()]);
         assert_eq!(
             ui.recv().await.method.as_deref(),
             Some(method::STATE_OUTPUTS)
         );
-        let counter = ui.recv().await;
-        assert_eq!(counter.params.unwrap()["value"], 0);
+        expect_primary(&mut ui, json!("DP-1")).await;
+        assert_eq!(status_primary(&h.socket).await, json!("DP-1"));
+    }
+
+    #[tokio::test]
+    async fn screens_belong_to_one_ui_connection() {
+        let h = start().await;
+        let mut first = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut first).await;
+        report_screens(&mut first, &["DP-1"]).await;
+        expect_primary(&mut first, json!("DP-1")).await;
+
+        // A replacing UI starts without screens; the old UI's reports no
+        // longer count.
+        let mut second = Client::connect(&h.socket, "ui").await;
+        assert_eq!(read_snapshot(&mut second).await, Value::Null);
+        assert_eq!(status_primary(&h.socket).await, Value::Null);
+        report_screens(&mut first, &["HDMI-A-1"]).await;
+        report_screens(&mut second, &["eDP-1"]).await;
+        expect_primary(&mut second, json!("eDP-1")).await;
+        assert_eq!(status_primary(&h.socket).await, json!("eDP-1"));
+
+        // Disconnect + reconnect: fresh state again.
+        drop(second);
+        drop(first);
+        let mut third = Client::connect(&h.socket, "ui").await;
+        assert_eq!(read_snapshot(&mut third).await, Value::Null);
+        assert_eq!(status_primary(&h.socket).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn ui_gets_snapshot_and_counter_updates() {
+        let h = start().await;
+        let socket = &h.socket;
+        let mut ui = Client::connect(socket, "ui").await;
+        read_snapshot(&mut ui).await;
+        let mut cli = Client::connect(socket, "cli").await;
+        assert_eq!(
+            cli.call(method::COUNTER_GET, None).await.unwrap()["value"],
+            0
+        );
 
         ui.send(Message::notification(
             method::COUNTER_INCREMENT,
@@ -462,7 +645,6 @@ mod tests {
         .await;
         assert_eq!(ui.recv().await.params.unwrap()["value"], 1);
 
-        let mut cli = Client::connect(&socket, "cli").await;
         assert_eq!(
             cli.call(method::COUNTER_INCREMENT, None).await.unwrap()["value"],
             2
@@ -472,15 +654,14 @@ mod tests {
 
     #[tokio::test]
     async fn cli_ui_requests_are_forwarded() {
-        let (_dir, socket) = start().await;
-        let mut cli = Client::connect(&socket, "cli").await;
+        let h = start().await;
+        let socket = &h.socket;
+        let mut cli = Client::connect(socket, "cli").await;
         let err = cli.call(method::UI_PING, None).await.unwrap_err();
         assert_eq!(err.code, code::UI_NOT_CONNECTED);
 
-        let mut ui = Client::connect(&socket, "ui").await;
-        for _ in 0..3 {
-            ui.recv().await; // snapshot
-        }
+        let mut ui = Client::connect(socket, "ui").await;
+        read_snapshot(&mut ui).await;
         let ui_task = tokio::spawn(async move {
             let request = ui.recv().await;
             assert_eq!(request.method.as_deref(), Some(method::UI_PING));
@@ -497,8 +678,9 @@ mod tests {
 
     #[tokio::test]
     async fn unknown_cli_method_is_an_error() {
-        let (_dir, socket) = start().await;
-        let mut cli = Client::connect(&socket, "cli").await;
+        let h = start().await;
+        let socket = &h.socket;
+        let mut cli = Client::connect(socket, "cli").await;
         assert_eq!(
             cli.call("nope", None).await.unwrap_err().code,
             code::METHOD_NOT_FOUND

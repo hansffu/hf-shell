@@ -33,11 +33,20 @@ pub mod method {
     pub const UI_INSPECT: &str = "ui.inspect";
     /// CLI → backend → UI. Params: `{ "action": "toggle"|"show"|"hide", "output": string|null }`.
     pub const UI_BAR: &str = "ui.bar";
+    /// CLI → backend → UI. Params: `{ "action": "open"|"toggle"|"close",
+    /// "name": string|null, "output": string|null }`.
+    pub const UI_PANEL: &str = "ui.panel";
+
+    /// UI → backend notification, sent right after `hello` and whenever the
+    /// set of screens changes. Params: `{ "names": [connector, ..] }`.
+    pub const UI_SCREENS: &str = "ui.screens";
 
     // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
     pub const STATE_THEME: &str = "state.theme";
     pub const STATE_OUTPUTS: &str = "state.outputs";
     pub const STATE_COUNTER: &str = "state.counter";
+    /// `{ "name": string|null }`: the resolved primary output.
+    pub const STATE_PRIMARY_OUTPUT: &str = "state.primary_output";
 }
 
 /// Error codes. -32xxx below -32000 are JSON-RPC standard codes.

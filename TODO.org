@@ -30,36 +30,42 @@ infrastructure. "Depends:" lists hard prerequisites.
 - [X] Flake: package (no wrapper; paths baked in), devShell, checks; builds on nixos-26.05 (Quickshell 0.3.0) and unstable (0.3.2)
 - [X] README, AGENTS.md, this backlog
 
-* TODO M1 Shell infrastructure
-** TODO Panel / popup framework                                    :preserve:
+* DONE M1 Shell infrastructure
+Plan reviewed by the =reviewer= goblin (2 rounds); code reviewed once (4 should-fix findings fixed with e2e checks). Scope: infrastructure + one consumer (clock calendar panel); items without a consumer moved to their first consumer's milestone.
+** DONE Panel framework                                            :preserve:
 Depends: M0
-- [ ] Panels open beside the bar (AGS: popover positioned RIGHT, no arrow, offset 0), anchored to the triggering button
-- [ ] Panel content is lazy: created on open, destroyed on close (per-open state resets, e.g. capture menu choices)
-- [ ] Open animation: slide right ~140 ms, replayed on every open
-- [ ] Panel chrome: bold title (1rem left margin) + optional header-end widget; =PanelSection= with small bold title, raised background (=Theme.panelRaisedBg=), 0.375rem radius, inset shadow (=Theme.panelSectionShadow=), 1rem padding; most panels ≥ 25rem wide, 1.25rem padding
-- [ ] Only one panel open at a time (AGS relied on GTK popover autohide); clicking outside closes
-- [ ] Panels use the bar's blur: niri =popups= block applies to xdg popups of =hf-shell-bar=. Decide: Quickshell =PopupWindow= (xdg popup, keeps blur rule) vs separate layer surface (needs own namespace + nix-dots rule). Prefer popups for compatibility
-- [ ] Dropdown/select component (AGS =Select.tsx=): don't fire on programmatic changes; defer model updates while open
-** TODO Keyboard focus and closing rules                             :preserve:
-Depends: panel framework, M2 (for niri events)
-- [ ] Keyboard focus only while a panel is open (AGS keymode NONE ↔ ON_DEMAND per bar window) → =WlrLayershell.keyboardFocus= OnDemand while open
-- [ ] Escape closes all panels (from bar, panel and nested popups)
-- [ ] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible
-- [ ] Close all panels before actions that need a keyboard grab elsewhere (NM secret prompt, screen toolkit selection)
-** TODO Multi-monitor lifecycle                                      :preserve:
-- [ ] Verify hotplug: bars appear/disappear with outputs (Quickshell =Variants= over =Quickshell.screens=); AGS had 500 ms debounce + 8 retries for monitors without connector — check whether Quickshell needs anything similar
-- [ ] Primary output resolution in one place (backend or UI singleton): settings-panel choice → first connected of =[outputs] primary= → first screen; recompute on config/output changes
-- [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes (recreate only when the primary key changes)
-- [ ] Per-monitor widgets: workspaces, workspace apps, notification button panel placement, screen toolkit pins
-** TODO Icons and fonts                                              :preserve:
-- [ ] =HF_SHELL_ICON_THEME= (default Papirus-Dark). =//@ pragma IconTheme= is static: options are a generated root QML file with the pragma, or setting the theme via Qt platform theme/env. Verify what works in 0.3.0
-- [ ] Bundle fallback icon themes (AGS wrapper prefixed =XDG_DATA_DIRS= with adwaita + hicolor)
-- [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly)
-- [ ] Silence or fix =qt.qpa.services= portal warning "Could not register app ID org.quickshell" (=//@ pragma AppId=, desktop file?)
-** TODO Theme completeness                                           :preserve:
-- [ ] Port remaining derived roles as widgets need them (workspace empty, danger bg/hover, graph bg) — already defined in =Theme.qml=; verify visually against AGS screenshots
-- [ ] Font family/size parity with GTK defaults; button metrics (1.5×1.75rem, 0.25rem radius); badges (0.58rem bold pill, −0.25rem offset)
-- [ ] Hover/active states: hover = =surfaceHover= + border; active = =surfaceRaised= + primary border/text
+- [X] Panels open beside the bar, level with the triggering button, clamped to the screen; taller than the output → the window is capped and the content scrolls
+- [X] Panel content is lazy and per opening: created on open, destroyed on close (=Variants= keyed by =PanelState.current.gen=), so per-open state resets
+- [X] Open animation: slide right 140 ms, replayed on every open
+- [X] Panel chrome: =Panel= (bold title + header-end slot, 1.25rem padding), =PanelSection= (small bold title, raised box, 0.375rem radius, inset-shadow approximation, 1rem padding)
+- [X] Only one panel open at a time, globally; clicking outside (any output, incl. the strip of a hidden bar) closes; another bar button switches in one click
+- [X] Decided: panels are layer surfaces with namespace =hf-shell-bar= (same niri blur rule as the bar), not xdg popups. A grabbing =PopupWindow= needs an input serial, so Qt refuses it when opened from the CLI/keybinding (spiked). Outside clicks: transparent =hf-shell-scrim= layer surface per output
+- [X] Manual check on real niri (passed): panel blur via the =hf-shell-bar= rule, Exclusive keyboard on an Overlay surface (focus returns to the app after closing), scrim eats the outside click, bar buttons reachable while open
+** DONE Keyboard focus and closing rules                             :preserve:
+Depends: panel framework
+- [X] Keyboard focus only while a panel is open: the panel window (=keyboardFocus: Exclusive=) exists only while open; bar keeps =None=
+- [X] Escape closes the panel
+- [X] Panel closes when its bar is hidden or its output disappears; a window of an older opening can't dismiss a newer one (=dismiss(gen)=)
+- [X] API for "close before keyboard-grab actions": =PanelState.closeAll()= (call sites: M3 network secret prompt, M5 screen toolkit)
+** DONE Multi-monitor lifecycle and primary output                   :preserve:
+- [X] Hotplug verified in e2e (sway =create_output= / =unplug=): bars appear/disappear, a panel on the removed output closes. Quickshell needed no debounce/retries in the e2e; watch for outputs without a connector name on real hardware
+- [X] Primary output resolved in the backend (=services/outputs.rs=, unit-tested): first connected of =[outputs] primary= → first screen → none. The UI reports its screens (=ui.screens=, per connection) and gets =state.primary_output= (snapshot always, then on change); =status= shows it
+- [X] CLI default output = primary, validated against the UI's current screens (falls back to the first screen while the backend catches up after a hotplug)
+- [X] =hf-shell panel open|toggle NAME [--output]=, =panel close [NAME]= (wire method =ui.panel=); unknown panel/output or hidden bar → exit 1
+* TODO M1 leftovers (moved to their first consumer)
+- [ ] Dropdown/select component (AGS =Select.tsx=): don't fire on programmatic changes; defer model updates while open → M3 sound/settings
+- [ ] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible → M2
+- [ ] Escape from nested popups (tray menus, dropdowns) closes them first → with those components
+- [ ] Settings-panel override of the primary output → M3 settings panel
+- [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes → M3/M4
+- [ ] Per-monitor widgets: workspaces, workspace apps, notification button panel placement, screen toolkit pins → M2/M4/M5
+- [ ] =HF_SHELL_ICON_THEME= (default Papirus-Dark). =//@ pragma IconTheme= is static: options are a generated root QML file with the pragma, or setting the theme via Qt platform theme/env. Verify what works in 0.3.0 → M2 (first icon consumer: workspace apps)
+- [ ] Bundle fallback icon themes (AGS wrapper prefixed =XDG_DATA_DIRS= with adwaita + hicolor) → M2
+- [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly) → M2
+- [ ] Silence or fix =qt.qpa.services= portal warning "Could not register app ID org.quickshell" (=//@ pragma AppId=, desktop file?) → M8
+- [ ] Port remaining derived roles as widgets need them (workspace empty, danger bg/hover, graph bg) — already defined in =Theme.qml=; verify visually against AGS screenshots → with the widgets
+- [ ] Font family/size parity with GTK defaults; badges (0.58rem bold pill, −0.25rem offset) → M4 notification badge
+- [X] Button metrics (1.5×1.75rem, 0.25rem radius) and hover/active states (=bar/BarButton.qml=)
 
 * TODO M2 Niri integration (Rust)
 ** TODO Niri IPC service                                             :preserve:
@@ -89,7 +95,7 @@ Depends: Niri IPC service, icon lookup
 * TODO M3 Core widgets
 ** TODO Clock popover                                                :preserve:
 Depends: M1 panel framework
-- [ ] Click opens a calendar panel (AGS: plain =Gtk.Calendar=)
+- [X] Click opens a calendar panel (AGS: plain =Gtk.Calendar=); done in M1 as the panel framework's first consumer (month navigation, today highlighted)
 ** TODO Audio (Quickshell.Services.Pipewire)                         :preserve:
 Depends: M1
 - [ ] Bar: speaker icon (symbolic; muted icon when muted) + percent label; tooltip "Volume NN%" / "Muted NN%"
@@ -204,8 +210,8 @@ Depends: M1 panels, M2 (window geometry), M4 OSD
 
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls
-- [ ] =hf-shell panel toggle|open|close <name> [--output]= (clock, notifications, sound, network, bluetooth, system, screen-toolkit, settings) :new:
-- [ ] =hf-shell panel close-all= :new:
+- [ ] =hf-shell panel toggle|open|close <name> [--output]=: done in M1 for =clock=; add each panel name as it lands :new:
+- [X] Close all panels: =hf-shell panel close= (no name) :new:
 - [ ] =hf-shell launcher [toggle|open|close]= :new:
 - [ ] =hf-shell notifications toggle|clear|dnd [on|off|toggle]= :new:
 - [ ] =hf-shell osd volume|brightness= (for keybinds that change volume via wpctl) :new:
@@ -252,7 +258,9 @@ Depends: M1 panel framework
 - [X] Headless e2e test: =hf-shell-e2e= (headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox
 - [X] Hermetic e2e fonts: own fonts.conf with fontconfig's alias rules from the store (host =/etc/fonts= made sandbox screenshots fall back to a serif font); =fc-match= checks; passes in a Goblins sandbox (no nix, no /dev/dri, no display)
 - [ ] Add =hf-shell-e2e= as a flake check (=checks.e2e=, wraps =--bin= in a =runCommand=)
-- [X] =ui inspect=: UI-reported state (counter, bars, theme) for e2e waits/assertions; extend per widget
+- [X] =ui inspect=: UI-reported state (counter, bars, theme, screens, primary output, panel + panel content) for e2e waits/assertions; extend per widget
+- [X] Synthetic input in e2e: =key= (wtype) and =click= (wayvnc + stdlib RFB client =vnc-click.py=; wlrctl's one-shot pointer never reaches clients); hotplug helpers
+- [ ] In a Goblins sandbox the dev shell's =hf-shell-e2e= embeds the scenario from the last devshell refresh; edited scenarios need a refresh (or a wrapper that prefers the working tree's =tests/e2e/= when run inside the repo) :infra:
 - [X] Scenario snapshots in e2e (=snapshot NAME= waits for a settled frame; overview.png; previous run kept); replaces before/after via =hf-shell-shot=
 - [ ] Fake niri IPC socket for e2e once M2 lands (deterministic workspaces/windows)
 - [ ] Occasional fidelity check against real niri (patched headless niri or NixOS VM test)

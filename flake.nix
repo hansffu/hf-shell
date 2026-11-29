@@ -87,6 +87,13 @@
             gnugrep
             gnused
             git
+            wtype # synthetic keyboard input (virtual-keyboard protocol)
+            # Synthetic pointer input: wayvnc keeps a virtual pointer alive
+            # per VNC client and tests/e2e/vnc-click.py (stdlib RFB client)
+            # clicks through it. One-shot tools (wlrctl) destroy their
+            # pointer before the client has bound wl_pointer.
+            wayvnc
+            python3Minimal
           ];
           runtimeEnv = {
             # Software OpenGL (llvmpipe) from the Nix store: sandboxes have no
@@ -99,6 +106,7 @@
             # Used by `--bin`-less runs (cargo build), which have no baked-in path.
             HF_SHELL_QUICKSHELL = lib.getExe quickshell;
             HF_E2E_FIXTURES = "${./tests/e2e/fixtures}";
+            HF_E2E_VNC_CLICK = "${./tests/e2e/vnc-click.py}";
           };
           text = builtins.readFile ./tests/e2e/lib.sh + builtins.readFile script;
         };
@@ -125,6 +133,9 @@
           quickshell
           kdePackages.qtdeclarative # qmlls, qmllint, qmlformat
           imagemagick # inspect/measure e2e screenshots (magick)
+          wtype # e2e: synthetic keyboard input in headless sway
+          wayvnc # e2e: persistent virtual pointer in headless sway
+          python3Minimal # e2e: tests/e2e/vnc-click.py
           hf-shell-e2e # headless behavioural test
           hf-shell-shot # headless screenshots for visual inspection
         ];

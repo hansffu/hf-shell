@@ -74,7 +74,7 @@ make layout decisions.
 ## QML conventions
 
 - Root-relative imports: `import qs.services`, `import qs.theme`, `import qs.bar`.
-  Directories group by feature (`bar/`, later `panels/`, `launcher/`, …);
+  Directories group by feature (`bar/`, `panels/`, later `launcher/`, …);
   `services/` holds singletons that bridge to the backend or wrap Quickshell
   services; `theme/Theme.qml` is the only source of colours and metrics.
 - Singletons: `pragma Singleton` + `Singleton { }` (Quickshell registers them
@@ -86,12 +86,27 @@ make layout decisions.
 - Use typed function signatures (`function f(x: string): void`).
 - Per-screen windows come from `Variants { model: Quickshell.screens }`;
   identify screens by `ShellScreen.name` (the connector, e.g. `DP-1`).
-- Closed panels should not exist: use `Loader { active: … }` / `LazyLoader`.
+- Closed panels should not exist: use `Loader { active: … }` / `LazyLoader`,
+  or `Variants` keyed by an opening (see below).
+- Bar buttons use `bar/BarButton.qml` (hover/active styling, Theme metrics).
+- Panels (`panels/`): `PanelState` (singleton) holds the one open panel
+  `{name, output, gen}`; `PanelHost` (one per bar) creates its windows. A
+  panel is its **own layer surface** (Overlay, `keyboardFocus: Exclusive`,
+  namespace `hf-shell-bar`), not a `PopupWindow`: a grabbing xdg popup needs
+  an input serial, so it can't open from the CLI/keybindings. Outside clicks
+  hit a transparent `hf-shell-scrim` surface on every output (the bar strip
+  stays clickable). Windows are created per opening (`gen`), so content state
+  resets on every open and an old window can only `dismiss(gen)` its own
+  opening. New panel: content component using `Panel`/`PanelSection` chrome,
+  its name in `PanelState.names`, a component in `PanelHost.components`, the
+  trigger button in the bar's `PanelHost.buttons`; optional `inspect()` on the
+  content (with `targets` for e2e clicks) shows up in `ui inspect`.
 - No `Timer`-based polling for data. Timers are for UI mechanics only
   (debounce, animation, popup timeouts).
 - Layer surfaces: set `WlrLayershell.namespace` statically (it cannot change
   after the surface is created). Existing namespace contract: `hf-shell-bar`
-  (Niri blur rules depend on it).
+  (Niri blur rules depend on it; bar and panels). `hf-shell-scrim` is the
+  outside-click catcher (must not be blurred).
 
 ## External contract — do not break
 
@@ -128,6 +143,13 @@ Use the lowest layer that can express the behaviour:
   compositor draws a solid `#5b4a8a` wallpaper, so translucency is testable.
   Prefer `ui inspect` for state and pixels only for what QML can't report
   (colour actually on screen, blending).
+- Input: headless sway has no input devices. `key Escape` (wtype) and
+  `click [--output OUT] X Y` (logical coordinates; wayvnc + `vnc-click.py`,
+  because one-shot virtual pointers like wlrctl's vanish before clients bind
+  them). Get click positions from `ui inspect` (`panelContent.targets`), not
+  hard-coded layout guesses.
+- Multi-monitor: `e2e_add_output` / `e2e_remove_output` hotplug HEADLESS-2
+  (`swaymsg`); snapshots capture HEADLESS-1.
 - Use `wait_for`, never bare `sleep`. One shell session per run; keep the
   whole run under ~30 s.
 - Definition of done: `cargo test`, `cargo clippy --all-targets`,

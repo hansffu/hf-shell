@@ -5,8 +5,8 @@ A vertical desktop shell for [Niri](https://github.com/YaLTeR/niri). The UI is
 state and custom integrations, and doubles as a CLI for keybindings.
 
 > **Migration in progress.** This branch replaces the AGS/Astal implementation
-> (still on `main` and tagged `ags-final`). It currently ships only the bar
-> with a clock; see [TODO.org](TODO.org) for the backlog.
+> (still on `main` and tagged `ags-final`). It currently ships the bar with a
+> clock and its calendar panel; see [TODO.org](TODO.org) for the backlog.
 
 ## Install
 
@@ -36,8 +36,10 @@ Every other subcommand talks to the running shell:
 
 | Command | Effect |
 | --- | --- |
-| `hf-shell status` | Version, uptime, config path, whether the UI is connected |
+| `hf-shell status` | Version, uptime, primary output, config path, whether the UI is connected |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
+| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`); one panel is open at a time |
+| `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
 | `hf-shell counter get\|increment\|reset` | Demo of backend-owned state (temporary) |
@@ -45,11 +47,18 @@ Every other subcommand talks to the running shell:
 Add `--json` for machine-readable output. Exit codes: `0` success, `1` error,
 `2` shell not running or UI not connected.
 
-Niri keybinding example:
+Without `--output`, panels open on the primary output (see below). Opening a
+panel on an unknown output or on a hidden bar fails with exit code 1.
+
+Niri keybinding examples:
 
 ```nix
 programs.niri.settings.binds."Mod+B".action.spawn = [ "hf-shell" "bar" "toggle" ];
+programs.niri.settings.binds."Mod+C".action.spawn = [ "hf-shell" "panel" "toggle" "clock" ];
 ```
+
+Panels close with Escape (they take the keyboard while open) or a click
+anywhere outside them; clicking another bar button switches panels.
 
 If the UI process crashes or is killed (e.g. `pkill quickshell`), the backend
 restarts it with backoff and restores its state; killing `hf-shell` also stops
@@ -81,7 +90,7 @@ background_opacity = 0.8
 
 Colours are 6 or 8 hex digits (`RRGGBB` or `RRGGBBAA`); the `#` is optional. If any colour is invalid the whole theme falls back to the defaults and a warning is logged.
 
-`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. Niri can blur these surfaces with a layer rule matching `^hf-shell-bar$` and its `popups` block.
+`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. Niri can blur these surfaces with a layer rule matching `^hf-shell-bar$`; panels are layer surfaces with the same namespace, so the same rule applies to them. While a panel is open, a transparent full-screen surface with namespace `hf-shell-scrim` catches outside clicks; don't blur it.
 
 For Stylix/Home Manager, generate the color roles from `config.lib.stylix.colors` and set the opacity in the same file.
 
@@ -124,7 +133,7 @@ primary = ["DP-1", "HDMI-A-1"]
 
 Find connector names with `niri msg outputs`. If none of the listed outputs is connected (or the list is empty), the first output is used. Changes to the file apply without restarting the shell.
 
-(The setting is read and published to the UI already; the widgets that use it are not migrated yet.)
+`hf-shell status` shows the resolved primary output. Panels opened from the CLI without `--output` use it; notification popups, the OSD and the tray will once they are migrated.
 
 ## Environment
 

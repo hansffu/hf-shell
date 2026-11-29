@@ -1,6 +1,7 @@
 import QtQuick
 import Quickshell
 import Quickshell.Wayland
+import qs.panels
 import qs.services
 import qs.theme
 
@@ -11,7 +12,7 @@ PanelWindow {
     required property ShellScreen modelData
 
     screen: modelData
-    visible: UiState.barVisible(modelData.name)
+    visible: UiState.barVisible(modelData?.name ?? "")
 
     anchors {
         top: true
@@ -43,11 +44,21 @@ PanelWindow {
         spacing: 4
 
         Clock {
+            id: clockButton
+
             anchors.horizontalCenter: parent.horizontalCenter
+            output: bar.modelData?.name ?? ""
         }
 
         Counter {
             anchors.horizontalCenter: parent.horizontalCenter
         }
+    }
+
+    PanelHost {
+        screen: bar.modelData
+        buttons: ({
+                clock: clockButton
+            })
     }
 }

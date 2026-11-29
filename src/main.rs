@@ -61,6 +61,11 @@ enum Command {
         #[arg(long, global = true)]
         output: Option<String>,
     },
+    /// Open, toggle or close bar panels (e.g. the clock's calendar).
+    Panel {
+        #[command(subcommand)]
+        action: PanelAction,
+    },
     /// Demo counter owned by the backend.
     Counter {
         #[command(subcommand)]
@@ -82,6 +87,26 @@ enum BarAction {
     Toggle,
     Show,
     Hide,
+}
+
+#[derive(Subcommand, Clone)]
+enum PanelAction {
+    /// Open a panel (closing any other open panel).
+    Open {
+        /// Panel name, e.g. `clock`.
+        name: String,
+        /// Output to open it on (connector name). Default: the primary output.
+        #[arg(long)]
+        output: Option<String>,
+    },
+    /// Open the panel, or close it if it is already open on that output.
+    Toggle {
+        name: String,
+        #[arg(long)]
+        output: Option<String>,
+    },
+    /// Close the named panel, or any open panel when no name is given.
+    Close { name: Option<String> },
 }
 
 #[derive(Subcommand, Clone, Copy)]
@@ -267,6 +292,7 @@ async fn run_client(command: Command, as_json: bool) -> ExitCode {
         Command::Bar { action, output } => {
             (method::UI_BAR, Some(bar_params(*action, output.clone())))
         }
+        Command::Panel { action } => (method::UI_PANEL, Some(panel_params(action))),
         Command::Counter { action } => (
             match action {
                 CounterAction::Get => method::COUNTER_GET,
@@ -320,10 +346,22 @@ fn bar_params(action: BarAction, output: Option<String>) -> Value {
     json!({ "action": action, "output": output })
 }
 
+fn panel_params(action: &PanelAction) -> Value {
+    match action {
+        PanelAction::Open { name, output } => {
+            json!({ "action": "open", "name": name, "output": output })
+        }
+        PanelAction::Toggle { name, output } => {
+            json!({ "action": "toggle", "name": name, "output": output })
+        }
+        PanelAction::Close { name } => json!({ "action": "close", "name": name, "output": null }),
+    }
+}
+
 fn describe(command: &Command, result: &Value) -> String {
     match command {
         Command::Status => format!(
-            "hf-shell {} (pid {}, up {})\nUI: {}\nconfig: {}\nsocket: {}",
+            "hf-shell {} (pid {}, up {})\nUI: {}\nprimary output: {}\nconfig: {}\nsocket: {}",
             result["version"].as_str().unwrap_or("?"),
             result["pid"],
             format_duration(result["uptime_secs"].as_u64().unwrap_or(0)),
@@ -332,6 +370,7 @@ fn describe(command: &Command, result: &Value) -> String {
             } else {
                 "not connected"
             },
+            result["primary_output"].as_str().unwrap_or("none"),
             result["config_path"].as_str().unwrap_or("?"),
             result["socket_path"].as_str().unwrap_or("?"),
         ),
@@ -349,6 +388,14 @@ fn describe(command: &Command, result: &Value) -> String {
                 format!("bar hidden on: {hidden}")
             }
         }
+        Command::Panel { .. } => match result["panel"].as_object() {
+            Some(panel) => format!(
+                "{} open on {}",
+                panel["name"].as_str().unwrap_or("?"),
+                panel["output"].as_str().unwrap_or("?")
+            ),
+            None => "no panel open".into(),
+        },
         Command::Counter { .. } => result["value"].to_string(),
         Command::Run => String::new(),
     }

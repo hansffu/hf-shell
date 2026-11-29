@@ -13,6 +13,7 @@ work=""
 out=""
 sway_pid=""
 hf_pid=""
+vnc_pids=""
 
 # Resolve the binary under test: --bin, or a fresh `cargo build` of the repo.
 e2e_resolve_bin() {
@@ -54,7 +55,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -99,7 +100,24 @@ e2e_start_sway() { # WxH scale [wallpaper-colour]
     return 1
   fi
   export WAYLAND_DISPLAY=wayland-1
+  wait_for 5 sway_ipc_socket || return 1
+  SWAYSOCK=$(sway_ipc_socket | head -n1)
+  export SWAYSOCK
 }
+sway_ipc_socket() {
+  local found=("$XDG_RUNTIME_DIR"/sway-ipc.*.sock)
+  [ -S "${found[0]}" ] && echo "${found[0]}"
+}
+
+# Hotplug a second output (HEADLESS-2, right of HEADLESS-1) / unplug it.
+e2e_add_output() { # WxH scale [wallpaper-colour]
+  swaymsg -q create_output || return 1
+  swaymsg -q output HEADLESS-2 resolution "$1" position 4000 0 scale "$2" || return 1
+  if [ -n "${3:-}" ]; then
+    swaymsg -q output HEADLESS-2 bg "$3" solid_color
+  fi
+}
+e2e_remove_output() { swaymsg -q output HEADLESS-2 unplug; }
 
 # Screenshots for visual inspection. Each snapshot writes <dir>/<name>.png
 # (full output) and <dir>/<name>-detail.png (zoomed crop, default: the bar).
@@ -119,7 +137,7 @@ snapshot() { # name [crop-geometry in physical pixels]
   # animations take longer): wait until the output is unchanged for 200 ms.
   local prev="" cur end=$((SECONDS + 5))
   while :; do
-    cur=$(grim - | md5sum)
+    cur=$(grim -o HEADLESS-1 - | md5sum)
     [ "$cur" = "$prev" ] && break
     if [ "$SECONDS" -ge "$end" ]; then
       echo "snapshot $name: screen did not settle within 5 s" >&2
@@ -128,7 +146,7 @@ snapshot() { # name [crop-geometry in physical pixels]
     prev=$cur
     sleep 0.2
   done
-  grim "$snap_dir/$name.png"
+  grim -o HEADLESS-1 "$snap_dir/$name.png"
   magick "$snap_dir/$name.png" -crop "$crop" +repage -filter point \
     -resize "$((snap_zoom * 100))%" "$snap_dir/$name-detail.png"
 }
@@ -149,6 +167,33 @@ snapshot_rotate() { # dir
     mv "$1" "$1-prev"
   fi
   mkdir -p "$1"
+}
+
+# --- Input --------------------------------------------------------------------
+# Headless sway has no input devices; tests synthesize them.
+
+# Press a key (xkb keysym name, e.g. Escape). The delay lets clients bind the
+# short-lived virtual keyboard before the key arrives.
+key() { wtype -s 100 -k "$1"; }
+
+# Left-click at logical coordinates on an output (default HEADLESS-1), through
+# a per-output wayvnc instance (see vnc-click.py for why).
+click() { # [--output NAME] x y
+  local output=HEADLESS-1
+  if [ "$1" = --output ]; then
+    output=$2
+    shift 2
+  fi
+  local sock=$work/vnc-$output.sock
+  if [ ! -S "$sock" ]; then
+    wayvnc --unix-socket --output="$output" --socket="$work/vncctl-$output.sock" \
+      "$sock" >"$out/wayvnc-$output.log" 2>&1 &
+    vnc_pids="$vnc_pids $!"
+    wait_for 5 test -S "$sock" || return 1
+  fi
+  python3 "$HF_E2E_VNC_CLICK" "$sock" \
+    "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
+    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
 }
 
 hf() { "$bin" "$@"; }

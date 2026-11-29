@@ -4,3 +4,4 @@
 //! it changes.
 
 pub mod counter;
+pub mod outputs;

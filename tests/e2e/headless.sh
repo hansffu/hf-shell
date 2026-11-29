@@ -73,7 +73,7 @@ exits_with() { # code command...
   [ "$rc" -eq "$want" ]
 }
 
-write_config() { # bg primary [opacity]
+write_config() { # bg primary [opacity] [extra TOML]
   cat >"$config.tmp" <<EOF
 [colors]
 bg = "$1"
@@ -81,6 +81,8 @@ primary = "$2"
 
 [appearance]
 background_opacity = ${3:-1.0}
+
+${4:-}
 EOF
   mv "$config.tmp" "$config" # atomic, like Home Manager
 }
@@ -102,10 +104,18 @@ ui_field_is() { # jq-path expected
 
 # Colour of a pixel inside the bar, near the bottom (below clock and counter).
 # Coordinates are logical, so this works at any scale.
+logical_width=$(awk -v w="${snap_size%x*}" -v s="$snap_scale" 'BEGIN { printf "%d", w / s }')
 logical_height=$(awk -v h="${snap_size#*x}" -v s="$snap_scale" 'BEGIN { printf "%d", h / s }')
-bar_pixel() {
-  grim -g "10,$((logical_height - 20)) 1x1" - | magick - -format '%[hex:p{0,0}]' info: | cut -c1-6
+pixel_at() { # x y (logical)
+  grim -g "$1,$2 1x1" - | magick - -format '%[hex:p{0,0}]' info: | cut -c1-6
 }
+pixel_is() { # x y colour
+  local got
+  got=$(pixel_at "$1" "$2")
+  echo "pixel $1,$2 $got (want $3)"
+  [ "${got^^}" = "${3^^}" ]
+}
+bar_pixel() { pixel_at 10 $((logical_height - 20)); }
 bar_pixel_is() {
   local got
   got=$(bar_pixel)
@@ -170,13 +180,112 @@ hf bar show >/dev/null || true
 check "bar show brings it back" wait_for 5 bar_pixel_is 305020
 check "bar --output with unknown output fails (exit 1)" exits_with 1 hf bar hide --output NOPE-1
 
+# --- Panels -----------------------------------------------------------------
+# Inside the panel (right of the bar, below its top edge) vs the wallpaper.
+panel_x=30
+panel_y=120
+panel_crop=$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 440 * s, 420 * s }')
+this_month=$(date -u +%Y-%m)
+next_month=$(date -u -d "$(date -u +%Y-%m-15) +1 month" +%Y-%m)
+# Centre of a clickable element the open panel reports (`ui inspect`).
+target() { # name -> "x y"
+  hf --json ui inspect | jq -r ".panelContent.targets.$1 | \"\\(.x) \\(.y)\""
+}
+click_target() { # name
+  local xy
+  xy=$(target "$1") || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
+clock_button_x=12
+clock_button_y=18
+# Desktop, right of any panel, inside the output at every scale.
+desktop_x=$((logical_width * 7 / 8))
+desktop_y=$((logical_height / 2))
+
+check "UI reports its screens and the primary output" wait_for 5 ui_field_is .primaryOutput HEADLESS-1
+check "status shows the primary output" sh -c "'$bin' status | grep -q 'primary output: HEADLESS-1'"
+
+hf panel open clock >/dev/null || true
+check "panel open: clock panel opens on the primary output" wait_for 5 ui_field_is '.panel.name + "@" + .panel.output' clock@HEADLESS-1
+check "panel is drawn right of the bar" wait_for 5 pixel_is $panel_x $panel_y 305020
+check "calendar shows the current month" ui_field_is .panelContent.month "$this_month"
+snapshot 06-clock-panel-open "$panel_crop"
+
+click_target nextMonth || true
+check "click on next month advances the calendar" wait_for 5 ui_field_is .panelContent.month "$next_month"
+snapshot 07-calendar-next-month "$panel_crop"
+
+key Escape || true
+check "Escape closes the panel" wait_for 5 ui_field_is .panel null
+check "closed panel is gone from the screen" wait_for 5 pixel_is $panel_x $panel_y "$wallpaper"
+
+click $clock_button_x $clock_button_y || true
+check "click on the clock opens its panel" wait_for 5 ui_field_is .panel.name clock
+check "reopened calendar is back at the current month" ui_field_is .panelContent.month "$this_month"
+click $desktop_x $desktop_y || true
+check "click outside closes the panel" wait_for 5 ui_field_is .panel null
+
+hf panel toggle clock >/dev/null || true
+check "panel toggle opens" wait_for 5 ui_field_is .panel.name clock
+gen=$(hf --json ui inspect | jq -r .panel.gen)
+hf panel open clock >/dev/null || true
+check "opening the open panel again keeps it (same instance)" ui_field_is .panel.gen "$gen"
+hf panel toggle clock >/dev/null || true
+check "panel toggle closes" wait_for 5 ui_field_is .panel null
+
+check "unknown panel fails (exit 1)" exits_with 1 hf panel open nope
+check "unknown output fails (exit 1)" exits_with 1 hf panel open clock --output NOPE-1
+hf bar hide >/dev/null || true
+check "panel on a hidden bar fails (exit 1)" exits_with 1 hf panel open clock
+hf bar show >/dev/null || true
+hf panel open clock >/dev/null || true
+check "panel reopens" wait_for 5 ui_field_is .panel.name clock
+hf bar hide --output HEADLESS-1 >/dev/null || true
+check "hiding the bar closes its panel" wait_for 5 ui_field_is .panel null
+hf bar show >/dev/null || true
+hf panel open clock >/dev/null || true
+check "panel reopens after bar show" wait_for 5 ui_field_is .panel.name clock
+hf panel close >/dev/null || true
+check "panel close closes any panel" wait_for 5 ui_field_is .panel null
+
+# --- Second output (hotplug) -------------------------------------------------
+# A compact second output: the panel must fit (and scroll) on it.
+e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
+check "hotplugged output gets a bar" wait_for 10 ui_field_is '.bars | length' 2
+check "primary stays on the first output" ui_field_is .primaryOutput HEADLESS-1
+write_config 305020 ff8800 1.0 '[outputs]
+primary = ["HEADLESS-2"]'
+check "configured primary output wins" wait_for 5 ui_field_is .primaryOutput HEADLESS-2
+hf panel open clock >/dev/null || true
+check "panel opens on the primary output by default" wait_for 5 ui_field_is .panel.output HEADLESS-2
+check "panel fits on a compact output" wait_for 5 ui_field_is '.panelWindow != null and .panelWindow.height <= .panelWindow.screenHeight' true
+check "panel content scrolls when the output is too small" ui_field_is '.panelWindow.scrollable' true
+click $desktop_x $desktop_y || true
+check "click on another output closes the panel" wait_for 5 ui_field_is .panel null
+hf bar hide --output HEADLESS-1 >/dev/null || true
+hf panel open clock --output HEADLESS-2 >/dev/null || true
+check "panel opens on HEADLESS-2 while HEADLESS-1's bar is hidden" wait_for 5 ui_field_is .panel.output HEADLESS-2
+click 10 $desktop_y || true
+check "click where a hidden bar would be closes the panel" wait_for 5 ui_field_is .panel null
+hf bar show >/dev/null || true
+hf panel open clock --output HEADLESS-2 >/dev/null || true
+check "panel opens on HEADLESS-2 again" wait_for 5 ui_field_is .panel.output HEADLESS-2
+e2e_remove_output || true
+check "unplugged output's panel closes" wait_for 10 ui_field_is .panel null
+check "unplugged output's bar goes away" wait_for 5 ui_field_is '.bars | length' 1
+check "primary falls back to the remaining output" wait_for 5 ui_field_is .primaryOutput HEADLESS-1
+write_config 305020 ff8800
+snapshot 08-after-unplug
+
 old_ui=$(ui_pid) || true
 { [ -n "$old_ui" ] && kill "$old_ui"; } 2>/dev/null || true
 check "killed UI process exits" wait_for 5 sh -c "! kill -0 ${old_ui:-0}"
 check "backend restarts the UI" wait_for 15 ui_connected
 check "backend state survives the UI restart" counter_is 1
 check "restarted UI draws the bar" wait_for 10 bar_pixel_is 305020
-snapshot 05-after-ui-restart
+check "restarted UI gets the primary output" wait_for 5 ui_field_is .primaryOutput HEADLESS-1
+snapshot 09-after-ui-restart
 
 new_ui=$(ui_pid) || true
 kill -TERM "$hf_pid"

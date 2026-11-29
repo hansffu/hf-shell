@@ -22,6 +22,8 @@ Singleton {
     // Backend-owned state. Never assign these from UI code; send an event.
     property int counter: 0
     property var outputs: ({ primary: [] })
+    // Resolved primary output (connector name) or "" while unknown.
+    property string primaryOutput: ""
 
     // Send a fire-and-forget event to the backend.
     function notify(method: string, params: var): void {
@@ -37,6 +39,11 @@ Singleton {
         socket.flush();
     }
 
+    // Tell the backend which screens exist (it resolves the primary output).
+    function reportScreens(): void {
+        root.notify("ui.screens", { names: Quickshell.screens.map(screen => screen.name) });
+    }
+
     // `ui.*` requests from the backend/CLI. Each returns a JSON-serialisable result.
     readonly property var requestHandlers: ({
         "ui.ping": params => ({
@@ -44,11 +51,21 @@ Singleton {
             screens: Quickshell.screens.map(screen => screen.name)
         }),
         "ui.bar": params => UiState.applyBarAction(params.action, params.output ?? null),
+        "ui.panel": params => PanelState.applyAction(params),
         // What the UI currently holds and renders. Lets tests (and humans)
         // wait for the UI rather than the backend. Extend it as widgets land.
         "ui.inspect": params => ({
             connected: root.connected,
             counter: root.counter,
+            primaryOutput: root.primaryOutput || null,
+            screens: Quickshell.screens.map(screen => screen.name),
+            panel: PanelState.current,
+            panelContent: PanelState.content?.inspect?.() ?? null,
+            panelWindow: PanelState.window ? {
+                height: PanelState.window.implicitHeight,
+                screenHeight: PanelState.window.screenHeight,
+                scrollable: PanelState.window.scrollable
+            } : null,
             bars: Quickshell.screens.map(screen => ({
                 output: screen.name,
                 visible: UiState.barVisible(screen.name)
@@ -65,7 +82,8 @@ Singleton {
     readonly property var notificationHandlers: ({
         "state.theme": params => Theme.apply(params),
         "state.outputs": params => root.outputs = params,
-        "state.counter": params => root.counter = params.value
+        "state.counter": params => root.counter = params.value,
+        "state.primary_output": params => root.primaryOutput = params.name ?? ""
     })
 
     function handleLine(line: string): void {
@@ -110,6 +128,7 @@ Singleton {
         onConnectedChanged: {
             if (connected) {
                 root.send({ jsonrpc: "2.0", id: 0, method: "hello", params: { role: "ui" } });
+                root.reportScreens();
             } else if (root.socketPath !== "") {
                 reconnect.restart();
             }
@@ -117,6 +136,14 @@ Singleton {
 
         parser: SplitParser {
             onRead: line => root.handleLine(line)
+        }
+    }
+
+    Connections {
+        target: Quickshell
+
+        function onScreensChanged(): void {
+            root.reportScreens();
         }
     }
 
