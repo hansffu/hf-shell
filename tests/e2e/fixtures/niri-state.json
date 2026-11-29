@@ -1,0 +1,233 @@
+{
+ "workspaces": [
+  {
+   "id": 1,
+   "idx": 1,
+   "name": null,
+   "output": "HEADLESS-1",
+   "is_urgent": false,
+   "is_active": true,
+   "is_focused": true,
+   "active_window_id": null
+  },
+  {
+   "id": 2,
+   "idx": 2,
+   "name": null,
+   "output": "HEADLESS-1",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 3,
+   "idx": 3,
+   "name": null,
+   "output": "HEADLESS-1",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 11,
+   "idx": 1,
+   "name": null,
+   "output": "HEADLESS-2",
+   "is_urgent": false,
+   "is_active": true,
+   "is_focused": false,
+   "active_window_id": null
+  },
+  {
+   "id": 12,
+   "idx": 2,
+   "name": null,
+   "output": "HEADLESS-2",
+   "is_urgent": false,
+   "is_active": false,
+   "is_focused": false,
+   "active_window_id": null
+  }
+ ],
+ "windows": [
+  {
+   "id": 102,
+   "title": "Hidden entry (NoDisplay, themed icon)",
+   "app_id": "HF-Hidden",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": [
+     2,
+     1
+    ],
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "id": 104,
+   "title": "Floating test app",
+   "app_id": "hf-test-app",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": true,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": null,
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "id": 103,
+   "title": "",
+   "app_id": "unknown.app",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": [
+     1,
+     2
+    ],
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "id": 101,
+   "title": "Test app",
+   "app_id": "hf-test-app",
+   "pid": null,
+   "workspace_id": 1,
+   "is_focused": true,
+   "is_floating": false,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": [
+     1,
+     1
+    ],
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "id": 105,
+   "title": "On workspace 3",
+   "app_id": "hf-test-app",
+   "pid": null,
+   "workspace_id": 3,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": [
+     1,
+     1
+    ],
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  },
+  {
+   "id": 201,
+   "title": "On HEADLESS-2",
+   "app_id": "hf-test-app",
+   "pid": null,
+   "workspace_id": 11,
+   "is_focused": false,
+   "is_floating": false,
+   "is_urgent": false,
+   "focus_timestamp": null,
+   "layout": {
+    "pos_in_scrolling_layout": [
+     1,
+     1
+    ],
+    "tile_size": [
+     600.0,
+     400.0
+    ],
+    "window_size": [
+     600,
+     400
+    ],
+    "tile_pos_in_workspace_view": null,
+    "window_offset_in_tile": [
+     0.0,
+     0.0
+    ]
+   }
+  }
+ ]
+}

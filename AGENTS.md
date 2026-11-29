@@ -40,7 +40,7 @@ make layout decisions.
 
 - Newline-delimited JSON-RPC 2.0 over the Unix socket. First message:
   `hello { role: "ui" | "cli" }`.
-- Method names are `domain.verb` (`counter.increment`, `ui.bar`).
+- Method names are `domain.verb` (`niri.focus_window`, `ui.bar`).
 - Backend → UI state is `state.<topic>` notifications: one snapshot after
   `hello`, then **only when that topic changed**. Keep topics small so a change
   only touches the QML properties that depend on it. Never broadcast "everything changed".
@@ -62,7 +62,14 @@ make layout decisions.
   `protocol`, `server`, `supervisor`, `client`, `services/*`.
 - A service owns its state and publishes it through `tokio::sync::watch`
   (or `broadcast` for event streams). The server subscribes and pushes changes;
-  services don't know about sockets. See `services/counter.rs` for the shape.
+  services don't know about sockets. See `services/niri_ipc.rs` for the shape
+  (two `watch` topics plus a `broadcast` event stream).
+- Niri: `services/niri.rs` (state reducer + ported AGS rules, unit-tested)
+  and `services/niri_ipc.rs` (socket discovery, event stream, reconnect,
+  actions). Wire types come from the `niri-ipc` crate, pinned with `=` to
+  one niri release; unknown events are skipped, never fatal. Quickshell's
+  `WindowManager` (ext-workspace) and `ToplevelManager` were evaluated and
+  not used: no per-workspace windows, layout positions or niri events.
 - Runtime is `current_thread`: never block it. Use async I/O, or
   `spawn_blocking` for unavoidable blocking calls. Prefer event sources
   (inotify, sockets, D-Bus signals) over polling; if you must poll, poll once in
@@ -130,12 +137,12 @@ Use the lowest layer that can express the behaviour:
 | --- | --- | --- |
 | Rust unit | `cargo test` (`#[cfg(test)]` next to the code) | parsing, rules ported from AGS, service state transitions |
 | Backend integration | `server.rs` tests with fake `ui`/`cli` clients over a real socket | protocol, routing, snapshots, `ui.*` forwarding |
-| End-to-end scenario | `hf-shell-e2e` (`tests/e2e/headless.sh`) | anything user-visible: rendering, CLI → UI, config reload, lifecycle |
+| End-to-end scenario | `tests/e2e/headless.sh` | anything user-visible: rendering, CLI → UI, config reload, lifecycle |
 | Visual inspection | scenario `snapshot`s from the same run, read as PNGs | layout, spacing, alignment, colour, typography — complements assertions, never replaces them |
 
 - Keep QML logic thin; QML behaviour is tested end-to-end. Push decisions
   that need unit tests into Rust.
-- E2E checks observe through the CLI: backend state (`status`, `counter get`,
+- E2E checks observe through the CLI: backend state (`status`,
   …) and **UI state via `hf-shell ui inspect`** (what QML holds and renders;
   extend its handler in `Backend.qml` as widgets land). Wait for the *UI*, not
   the backend, before asserting on or capturing what is drawn.
@@ -148,19 +155,30 @@ Use the lowest layer that can express the behaviour:
   because one-shot virtual pointers like wlrctl's vanish before clients bind
   them). Get click positions from `ui inspect` (`panelContent.targets`), not
   hard-coded layout guesses.
+- Niri: the scenario runs `tests/e2e/fake-niri.py` on
+  `$XDG_RUNTIME_DIR/niri.wayland-1.e2e.sock` with `fixtures/niri-state.json`.
+  `niri_event JSON` emits an event; `niri_got_action JQ` checks the action
+  log (clicks round-trip: the fake applies focus actions and emits the
+  resulting events). Desktop entries/icons come only from `fixtures/data`
+  (`XDG_DATA_DIRS`), with `HF_SHELL_ICON_THEME=HfTest`.
+- Hover: `hover X Y SECONDS` (background; sets `hover_pid`) for tooltips.
 - Multi-monitor: `e2e_add_output` / `e2e_remove_output` hotplug HEADLESS-2
   (`swaymsg`); snapshots capture HEADLESS-1.
 - Use `wait_for`, never bare `sleep`. One shell session per run; keep the
   whole run under ~30 s.
 - Definition of done: `cargo test`, `cargo clippy --all-targets`,
-  `cargo fmt`, `hf-shell-e2e` all green; for UI changes the affected scenario
+  `cargo fmt`, `shellcheck -x tests/e2e/*.sh`, `tests/e2e/headless.sh` all green; for UI changes the affected scenario
   snapshots inspected at scale 1 and 2 (below); `TODO.org` updated.
 
 ### Scenarios and visual inspection
 
-`hf-shell-e2e` runs the real backend and UI in headless sway (software
-OpenGL, isolated `$HOME`), so it needs no display and works in sandboxed
-shells. The scenario in `tests/e2e/headless.sh` is a sequence of steps:
+`tests/e2e/headless.sh` runs the real backend and UI in headless sway
+(software OpenGL, isolated `$HOME`), so it needs no display and works in
+sandboxed shells. The e2e scripts are plain files run from the working tree;
+the dev shell only provides the tools (sway, wayvnc, grim, …) and
+`HF_E2E_EGL_VENDOR` / `HF_E2E_FONTCONFIG_FILE`, which `lib.sh` applies inside
+the test session. Don't move them back into Nix packages: editing the
+scenario must not need a rebuild. The scenario is a sequence of steps:
 drive the shell (CLI commands, config writes), assert, and at meaningful
 points take a named screenshot:
 
@@ -182,7 +200,7 @@ Workflow for a change that affects what is drawn:
    state (e.g. open a panel), the assertions (`ui inspect` fields, pixels),
    and a `snapshot NN-descriptive-name` once the state is reached. Number
    steps so they sort in scenario order.
-2. **Run `hf-shell-e2e`** before implementing: assertions fail (red), and the
+2. **Run `tests/e2e/headless.sh`** before implementing: assertions fail (red), and the
    snapshots of existing steps become the "before" baseline.
 3. Implement until green.
 4. **Read the screenshots**: start with `.shots/e2e/overview.png`, then the
@@ -190,12 +208,12 @@ Workflow for a change that affects what is drawn:
    what you see versus the intent: alignment, clipping, spacing, contrast,
    translucency over the wallpaper, state colours. Measure exact colours when
    they matter: `magick .shots/e2e/NN-x.png -format '%[hex:p{X,Y}]' info:`.
-5. **HiDPI**: `hf-shell-e2e --scale 2` (snapshots in `.shots/e2e-scale2/`); try
+5. **HiDPI**: `tests/e2e/headless.sh --scale 2` (snapshots in `.shots/e2e-scale2/`); try
    `1.5` for fractional scaling when layout changes.
 6. **Report what you saw.** Anything wrong becomes a failing check before it
    is fixed (that is how the opaque-surface and stale-frame bugs were caught).
 
-`hf-shell-shot` is for ad-hoc exploration only (try a palette with
+`tests/e2e/shot.sh` is for ad-hoc exploration only (try a palette with
 `--config`, a size, a quick look); review changes through scenario snapshots.
 
 Defaults: Stylix OneDark palette at `background_opacity = 0.7`
@@ -210,10 +228,11 @@ the GPU path.
 ## Workflow
 
 ```sh
-nix develop                 # cargo, clippy, rustfmt, rust-analyzer, quickshell, qmllint, e2e tools
+nix develop                 # cargo, clippy, rustfmt, rust-analyzer, quickshell, qmllint, shellcheck, e2e tools
 cargo test && cargo clippy --all-targets && cargo fmt
-hf-shell-e2e                # headless e2e scenario + snapshots in .shots/e2e (builds ./ first)
-hf-shell-e2e --scale 2      # same at HiDPI -> .shots/e2e-scale2
+shellcheck -x tests/e2e/*.sh
+tests/e2e/headless.sh       # headless e2e scenario + snapshots in .shots/e2e (builds ./ first)
+tests/e2e/headless.sh --scale 2   # same at HiDPI -> .shots/e2e-scale2
 hf-shell ui inspect         # what the running UI holds/renders (JSON)
 cargo run                   # backend + UI from ./qml with QML hot reload (needs a display)
 HF_SHELL_LOG=debug cargo run

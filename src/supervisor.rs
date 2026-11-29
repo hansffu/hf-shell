@@ -20,6 +20,7 @@ const MIN_BACKOFF: Duration = Duration::from_millis(500);
 const MAX_BACKOFF: Duration = Duration::from_secs(30);
 const STABLE_AFTER: Duration = Duration::from_secs(60);
 const TERMINATE_GRACE: Duration = Duration::from_secs(2);
+const DEFAULT_ICON_THEME: &str = "Papirus-Dark";
 
 pub struct UiCommand {
     pub quickshell: OsString,
@@ -71,6 +72,10 @@ fn spawn(ui: &UiCommand) -> Result<Child> {
         .env("QS_DISABLE_CRASH_HANDLER", "1")
         .stdin(Stdio::null())
         .kill_on_drop(true);
+    cmd.envs(ui_env(
+        |name| std::env::var_os(name),
+        option_env!("HF_SHELL_FALLBACK_DATA_DIRS"),
+    ));
     if ui.packaged && std::env::var_os("QS_DISABLE_FILE_WATCHER").is_none() {
         cmd.env("QS_DISABLE_FILE_WATCHER", "1");
     }
@@ -87,6 +92,40 @@ fn spawn(ui: &UiCommand) -> Result<Child> {
         .with_context(|| format!("starting {}", ui.quickshell.to_string_lossy()))
 }
 
+/// Extra environment for the UI process. `get` reads the backend's
+/// environment; `fallback_data_dirs` are the packaged fallback icon themes
+/// (adwaita, hicolor), baked in at build time.
+fn ui_env(
+    get: impl Fn(&str) -> Option<OsString>,
+    fallback_data_dirs: Option<&str>,
+) -> Vec<(OsString, OsString)> {
+    let mut env = Vec::new();
+    // Quickshell reads its icon theme from QS_ICON_THEME at startup.
+    let theme = get("HF_SHELL_ICON_THEME")
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_ICON_THEME.into());
+    env.push(("QS_ICON_THEME".into(), theme));
+
+    if let Some(fallback) = fallback_data_dirs.filter(|d| !d.is_empty()) {
+        let current = get("XDG_DATA_DIRS")
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+        let mut dirs: Vec<PathBuf> = std::env::split_paths(&current).collect();
+        let before = dirs.len();
+        for dir in std::env::split_paths(fallback) {
+            if !dirs.contains(&dir) {
+                dirs.push(dir);
+            }
+        }
+        if dirs.len() != before
+            && let Ok(joined) = std::env::join_paths(dirs)
+        {
+            env.push(("XDG_DATA_DIRS".into(), joined));
+        }
+    }
+    env
+}
+
 async fn terminate(mut child: Child) {
     if let Some(pid) = child.id() {
         // SAFETY: plain kill(2) on our own child.
@@ -98,5 +137,66 @@ async fn terminate(mut child: Child) {
     {
         tracing::warn!("UI did not exit after SIGTERM; killing it");
         let _ = child.kill().await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_of(vars: &[(&str, &str)], fallback: Option<&str>) -> Vec<(String, String)> {
+        let get = |name: &str| {
+            vars.iter()
+                .find(|(k, _)| *k == name)
+                .map(|(_, v)| OsString::from(v))
+        };
+        ui_env(get, fallback)
+            .into_iter()
+            .map(|(k, v)| {
+                (
+                    k.to_string_lossy().into_owned(),
+                    v.to_string_lossy().into_owned(),
+                )
+            })
+            .collect()
+    }
+
+    fn lookup<'a>(env: &'a [(String, String)], key: &str) -> Option<&'a str> {
+        env.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn icon_theme_defaults_to_papirus_dark() {
+        let env = env_of(&[], None);
+        assert_eq!(lookup(&env, "QS_ICON_THEME"), Some("Papirus-Dark"));
+        let env = env_of(&[("HF_SHELL_ICON_THEME", "")], None);
+        assert_eq!(lookup(&env, "QS_ICON_THEME"), Some("Papirus-Dark"));
+    }
+
+    #[test]
+    fn icon_theme_comes_from_hf_shell_icon_theme() {
+        let env = env_of(&[("HF_SHELL_ICON_THEME", "Adwaita")], None);
+        assert_eq!(lookup(&env, "QS_ICON_THEME"), Some("Adwaita"));
+    }
+
+    #[test]
+    fn fallback_icon_dirs_are_appended_to_xdg_data_dirs() {
+        let env = env_of(&[("XDG_DATA_DIRS", "/run/sw/share")], Some("/nix/a:/nix/b"));
+        assert_eq!(
+            lookup(&env, "XDG_DATA_DIRS"),
+            Some("/run/sw/share:/nix/a:/nix/b")
+        );
+        // Unset: the XDG default comes first, so system data still wins.
+        let env = env_of(&[], Some("/nix/a"));
+        assert_eq!(
+            lookup(&env, "XDG_DATA_DIRS"),
+            Some("/usr/local/share:/usr/share:/nix/a")
+        );
+        // Already present (e.g. a nested shell): inherited unchanged.
+        let env = env_of(&[("XDG_DATA_DIRS", "/nix/a:/x")], Some("/nix/a"));
+        assert_eq!(lookup(&env, "XDG_DATA_DIRS"), None);
+        // No baked-in fallback (plain cargo build): leave it alone.
+        let env = env_of(&[("XDG_DATA_DIRS", "/x")], None);
+        assert_eq!(lookup(&env, "XDG_DATA_DIRS"), None);
     }
 }

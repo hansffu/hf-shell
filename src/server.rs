@@ -17,11 +17,11 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::{UnixListener, UnixStream};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::config::Config;
 use crate::protocol::{HelloParams, Kind, Message, Role, RpcError, code, method};
-use crate::services::counter::Counter;
+use crate::services::niri_ipc::Niri;
 use crate::services::outputs::resolve_primary;
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,7 +33,7 @@ pub struct Shared {
     pub config: watch::Receiver<Config>,
     pub config_path: PathBuf,
     pub socket_path: PathBuf,
-    pub counter: Counter,
+    pub niri: Arc<Niri>,
     started: Instant,
     next_conn: AtomicU64,
     ui: Mutex<Option<UiLink>>,
@@ -59,7 +59,7 @@ impl Shared {
             config,
             config_path,
             socket_path,
-            counter: Counter::default(),
+            niri: Arc::new(Niri::default()),
             started: Instant::now(),
             next_conn: AtomicU64::new(1),
             ui: Mutex::new(None),
@@ -196,7 +196,6 @@ async fn ui_session(
     // Snapshot.
     send(welcome);
     let mut config_rx = shared.config.clone();
-    let mut counter_rx = shared.counter.subscribe();
     let config = config_rx.borrow_and_update().clone();
     send(Message::notification(
         method::STATE_THEME,
@@ -209,7 +208,17 @@ async fn ui_session(
     // Unconditional, even when null: this UI has reported no screens yet.
     let mut sent_primary = resolve_primary(&config.outputs.primary, &[]);
     send(primary_message(&sent_primary));
-    send(counter_message(*counter_rx.borrow_and_update()));
+    let mut niri_workspaces = shared.niri.subscribe_workspaces();
+    let mut niri_apps = shared.niri.subscribe_apps();
+    let mut niri_dismiss = shared.niri.subscribe_dismiss();
+    send(Message::notification(
+        method::STATE_NIRI_WORKSPACES,
+        json!(*niri_workspaces.borrow_and_update()),
+    ));
+    send(Message::notification(
+        method::STATE_NIRI_APPS,
+        json!(*niri_apps.borrow_and_update()),
+    ));
     let mut sent = config;
     let mut push_primary = |config: &Config, screens: &[String]| {
         let primary = resolve_primary(&config.outputs.primary, screens);
@@ -219,9 +228,12 @@ async fn ui_session(
         }
     };
 
-    // Incremental updates, per topic, only on change.
+    // Incremental updates, per topic, only on change. Biased, so topics
+    // that change together are pushed in a fixed order (workspaces before
+    // apps), which keeps tests deterministic.
     loop {
         tokio::select! {
+            biased;
             line = lines.next_line() => match line {
                 Ok(Some(line)) => {
                     if let Some(screens) = handle_ui_line(&line, conn, &shared) {
@@ -245,8 +257,19 @@ async fn ui_session(
                 }
                 sent = config;
             },
-            Ok(()) = counter_rx.changed() => {
-                send(counter_message(*counter_rx.borrow_and_update()));
+            Ok(()) = niri_workspaces.changed() => {
+                let view = json!(*niri_workspaces.borrow_and_update());
+                send(Message::notification(method::STATE_NIRI_WORKSPACES, view));
+            },
+            Ok(()) = niri_apps.changed() => {
+                let view = json!(*niri_apps.borrow_and_update());
+                send(Message::notification(method::STATE_NIRI_APPS, view));
+            },
+            dismiss = niri_dismiss.recv() => match dismiss {
+                Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
+                    send(Message::notification(method::NIRI_DISMISS_PANELS, Value::Null));
+                }
+                Err(broadcast::error::RecvError::Closed) => {}
             },
         }
     }
@@ -261,10 +284,6 @@ async fn ui_session(
     }
     writer.abort();
     tracing::info!(conn, "UI disconnected");
-}
-
-fn counter_message(value: u64) -> Message {
-    Message::notification(method::STATE_COUNTER, json!({ "value": value }))
 }
 
 fn primary_message(name: &Option<String>) -> Message {
@@ -283,10 +302,17 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) -> Option<Vec<String>>
     };
     match msg.kind() {
         Kind::Notification {
-            method: method::COUNTER_INCREMENT,
-        } => {
-            shared.counter.increment();
-        }
+            method: method::NIRI_FOCUS_WORKSPACE,
+        } => match id_param(&msg) {
+            Some(id) => shared.niri.focus_workspace(id),
+            None => tracing::warn!("niri.focus_workspace without an id"),
+        },
+        Kind::Notification {
+            method: method::NIRI_FOCUS_WINDOW,
+        } => match id_param(&msg) {
+            Some(id) => shared.niri.focus_window(id),
+            None => tracing::warn!("niri.focus_window without an id"),
+        },
         Kind::Notification {
             method: method::UI_SCREENS,
         } => {
@@ -337,6 +363,10 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) -> Option<Vec<String>>
         Kind::Invalid => tracing::warn!("invalid message from UI"),
     }
     None
+}
+
+fn id_param(msg: &Message) -> Option<u64> {
+    msg.params.as_ref()?.get("id")?.as_u64()
 }
 
 /// Forward a request to the UI and wait for its answer.
@@ -432,12 +462,10 @@ async fn dispatch_cli(
             "uptime_secs": shared.started.elapsed().as_secs(),
             "ui_connected": shared.ui_connected(),
             "primary_output": shared.primary_output(),
+            "niri_connected": shared.niri.connected(),
             "config_path": shared.config_path,
             "socket_path": shared.socket_path,
         })),
-        method::COUNTER_GET => Ok(json!({ "value": shared.counter.get() })),
-        method::COUNTER_INCREMENT => Ok(json!({ "value": shared.counter.increment() })),
-        method::COUNTER_RESET => Ok(json!({ "value": shared.counter.reset() })),
         m if m.starts_with(method::UI_PREFIX) => forward_to_ui(shared, m, params).await,
         m => Err(RpcError::new(
             code::METHOD_NOT_FOUND,
@@ -449,6 +477,7 @@ async fn dispatch_cli(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::niri_ipc::tests::{self as niri_tests, FakeNiri};
     use tokio::io::AsyncBufReadExt;
 
     struct Client {
@@ -501,11 +530,21 @@ mod tests {
     }
 
     async fn start() -> Harness {
+        start_with(|_| ()).await
+    }
+
+    /// Start a server whose niri service looks for niri at `dir/niri.sock`
+    /// (`before` may start a fake niri there first).
+    async fn start_with(before: impl FnOnce(&std::path::Path)) -> Harness {
         let dir = tempfile::tempdir().unwrap();
+        before(dir.path());
         let socket = dir.path().join("test.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         let (config, config_rx) = watch::channel(Config::default());
         let shared = Arc::new(Shared::new(config_rx, "config.toml".into(), socket.clone()));
+        let niri = shared.niri.clone();
+        let discovery = niri_tests::discovery(&dir.path().join("niri.sock"));
+        tokio::spawn(async move { niri.run(discovery).await });
         tokio::spawn(serve(listener, shared));
         Harness {
             _dir: dir,
@@ -514,11 +553,12 @@ mod tests {
         }
     }
 
-    const SNAPSHOT: [&str; 4] = [
+    const SNAPSHOT: [&str; 5] = [
         method::STATE_THEME,
         method::STATE_OUTPUTS,
         method::STATE_PRIMARY_OUTPUT,
-        method::STATE_COUNTER,
+        method::STATE_NIRI_WORKSPACES,
+        method::STATE_NIRI_APPS,
     ];
 
     /// Read the snapshot sent after hello; returns the primary output it named.
@@ -549,19 +589,35 @@ mod tests {
         assert_eq!(msg.params.unwrap()["name"], want);
     }
 
-    /// Proves nothing else was queued: a counter change arrives next.
+    /// Next message, which must be `method`; returns its params.
+    async fn expect_push(ui: &mut Client, method: &str) -> Value {
+        let msg = ui.recv().await;
+        assert_eq!(msg.method.as_deref(), Some(method));
+        msg.params.unwrap_or(Value::Null)
+    }
+
+    /// Proves nothing else was queued for the UI: a forwarded CLI request
+    /// arrives next. Answers it so the CLI call completes.
     async fn expect_no_push(ui: &mut Client, socket: &std::path::Path) {
         let mut cli = Client::connect(socket, "cli").await;
-        cli.call(method::COUNTER_INCREMENT, None).await.unwrap();
-        assert_eq!(
-            ui.recv().await.method.as_deref(),
-            Some(method::STATE_COUNTER)
-        );
+        let call = tokio::spawn(async move { cli.call(method::UI_PING, None).await });
+        let msg = ui.recv().await;
+        assert_eq!(msg.method.as_deref(), Some(method::UI_PING));
+        ui.send(Message::response(
+            msg.id.unwrap(),
+            Ok(json!({ "pong": true })),
+        ))
+        .await;
+        call.await.unwrap().unwrap();
+    }
+
+    async fn status_field(socket: &std::path::Path, field: &str) -> Value {
+        let mut cli = Client::connect(socket, "cli").await;
+        cli.call(method::STATUS, None).await.unwrap()[field].clone()
     }
 
     async fn status_primary(socket: &std::path::Path) -> Value {
-        let mut cli = Client::connect(socket, "cli").await;
-        cli.call(method::STATUS, None).await.unwrap()["primary_output"].clone()
+        status_field(socket, "primary_output").await
     }
 
     #[tokio::test]
@@ -627,29 +683,105 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ui_gets_snapshot_and_counter_updates() {
+    async fn without_niri_the_snapshot_says_disconnected() {
         let h = start().await;
-        let socket = &h.socket;
-        let mut ui = Client::connect(socket, "ui").await;
-        read_snapshot(&mut ui).await;
-        let mut cli = Client::connect(socket, "cli").await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        for want in &SNAPSHOT[..3] {
+            expect_push(&mut ui, want).await;
+        }
+        let workspaces = expect_push(&mut ui, method::STATE_NIRI_WORKSPACES).await;
+        assert_eq!(workspaces, json!({ "connected": false, "workspaces": [] }));
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps, json!({ "focused_output": null, "outputs": {} }));
         assert_eq!(
-            cli.call(method::COUNTER_GET, None).await.unwrap()["value"],
-            0
+            status_field(&h.socket, "niri_connected").await,
+            json!(false)
         );
+    }
 
+    async fn wait_niri_connected(socket: &std::path::Path) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while status_field(socket, "niri_connected").await != true {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("backend connects to niri");
+    }
+
+    async fn next_action(fake: &mut FakeNiri) -> Value {
+        tokio::time::timeout(Duration::from_secs(3), fake.actions.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn niri_state_is_pushed_per_topic_on_change() {
+        let mut fake = None;
+        let h = start_with(|dir| fake = Some(FakeNiri::start(dir.join("niri.sock")))).await;
+        let mut fake = fake.unwrap();
+        wait_niri_connected(&h.socket).await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut ui).await;
+
+        fake.send(niri_tests::two_workspaces());
+        let workspaces = expect_push(&mut ui, method::STATE_NIRI_WORKSPACES).await;
+        assert_eq!(workspaces["workspaces"][0]["active"], true);
+        assert_eq!(workspaces["workspaces"][1]["empty"], true);
+        // The active workspace has no windows yet: [] for DP-1.
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps["outputs"]["DP-1"], json!([]));
+
+        fake.send(json!({"WindowsChanged": {"windows": [niri_tests::window(7, 1, true)]}}));
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps["outputs"]["DP-1"][0]["app_id"], "foot");
+        expect_no_push(&mut ui, &h.socket).await;
+
+        // A title change touches only the apps topic and closes nothing.
+        let mut renamed = niri_tests::window(7, 1, true);
+        renamed["title"] = json!("renamed");
+        fake.send(json!({"WindowOpenedOrChanged": {"window": renamed}}));
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps["outputs"]["DP-1"][0]["title"], "renamed");
+        expect_no_push(&mut ui, &h.socket).await;
+
+        // A window opening on workspace 2: workspace 2 is no longer empty
+        // (workspaces topic), the active workspace's apps are unchanged (no
+        // apps push), and open panels are dismissed.
+        fake.send(json!({"WindowOpenedOrChanged": {"window": niri_tests::window(8, 2, false)}}));
+        let workspaces = expect_push(&mut ui, method::STATE_NIRI_WORKSPACES).await;
+        assert_eq!(workspaces["workspaces"][1]["empty"], false);
+        expect_push(&mut ui, method::NIRI_DISMISS_PANELS).await;
+        expect_no_push(&mut ui, &h.socket).await;
+
+        // UI events become niri actions.
         ui.send(Message::notification(
-            method::COUNTER_INCREMENT,
-            Value::Null,
+            method::NIRI_FOCUS_WORKSPACE,
+            json!({ "id": 2 }),
         ))
         .await;
-        assert_eq!(ui.recv().await.params.unwrap()["value"], 1);
-
         assert_eq!(
-            cli.call(method::COUNTER_INCREMENT, None).await.unwrap()["value"],
-            2
+            next_action(&mut fake).await,
+            json!({"Action": {"FocusWorkspace": {"reference": {"Id": 2}}}})
         );
-        assert_eq!(ui.recv().await.params.unwrap()["value"], 2);
+        ui.send(Message::notification(
+            method::NIRI_FOCUS_WINDOW,
+            json!({ "id": 8 }),
+        ))
+        .await;
+        assert_eq!(
+            next_action(&mut fake).await,
+            json!({"Action": {"FocusWindow": {"id": 8}}})
+        );
+        assert_eq!(status_field(&h.socket, "niri_connected").await, json!(true));
+
+        // niri goes away: both topics are cleared.
+        fake.stop();
+        let workspaces = expect_push(&mut ui, method::STATE_NIRI_WORKSPACES).await;
+        assert_eq!(workspaces, json!({ "connected": false, "workspaces": [] }));
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps["outputs"], json!({}));
     }
 
     #[tokio::test]

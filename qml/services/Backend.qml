@@ -20,7 +20,6 @@ Singleton {
     readonly property bool connected: socket.connected
 
     // Backend-owned state. Never assign these from UI code; send an event.
-    property int counter: 0
     property var outputs: ({ primary: [] })
     // Resolved primary output (connector name) or "" while unknown.
     property string primaryOutput: ""
@@ -56,7 +55,12 @@ Singleton {
         // wait for the UI rather than the backend. Extend it as widgets land.
         "ui.inspect": params => ({
             connected: root.connected,
-            counter: root.counter,
+            niri: {
+                connected: Niri.connected,
+                workspaces: Niri.workspaces.length,
+                active: Niri.workspaces.filter(ws => ws.active).map(ws => ws.id)
+            },
+            iconTheme: Quickshell.env("QS_ICON_THEME") ?? null,
             primaryOutput: root.primaryOutput || null,
             screens: Quickshell.screens.map(screen => screen.name),
             panel: PanelState.current,
@@ -68,7 +72,10 @@ Singleton {
             } : null,
             bars: Quickshell.screens.map(screen => ({
                 output: screen.name,
-                visible: UiState.barVisible(screen.name)
+                visible: UiState.barVisible(screen.name),
+                width: Theme.barWidth,
+                workspaces: UiState.barWidgets[screen.name]?.workspaces?.inspect() ?? [],
+                apps: UiState.barWidgets[screen.name]?.apps?.inspect() ?? []
             })),
             theme: {
                 bg: String(Theme.bg),
@@ -82,7 +89,13 @@ Singleton {
     readonly property var notificationHandlers: ({
         "state.theme": params => Theme.apply(params),
         "state.outputs": params => root.outputs = params,
-        "state.counter": params => root.counter = params.value,
+        "state.niri.workspaces": params => {
+            Niri.connected = params.connected;
+            Niri.workspaces = params.workspaces;
+        },
+        "state.niri.apps": params => Niri.apps = params,
+        // A niri event that closes an open panel (no-op when none is open).
+        "niri.dismiss_panels": params => PanelState.closeAll(),
         "state.primary_output": params => root.primaryOutput = params.name ?? ""
     })
 

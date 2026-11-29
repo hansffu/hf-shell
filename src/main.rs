@@ -66,11 +66,6 @@ enum Command {
         #[command(subcommand)]
         action: PanelAction,
     },
-    /// Demo counter owned by the backend.
-    Counter {
-        #[command(subcommand)]
-        action: CounterAction,
-    },
 }
 
 #[derive(Subcommand)]
@@ -107,13 +102,6 @@ enum PanelAction {
     },
     /// Close the named panel, or any open panel when no name is given.
     Close { name: Option<String> },
-}
-
-#[derive(Subcommand, Clone, Copy)]
-enum CounterAction {
-    Get,
-    Increment,
-    Reset,
 }
 
 fn main() -> ExitCode {
@@ -228,6 +216,8 @@ async fn run_shell() -> Result<ExitCode> {
         config_path,
         paths.socket.clone(),
     ));
+    let niri = shared.niri.clone();
+    tokio::spawn(async move { niri.run(services::niri_ipc::Discovery::from_env()).await });
     tokio::spawn(server::serve(listener, shared));
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -293,14 +283,6 @@ async fn run_client(command: Command, as_json: bool) -> ExitCode {
             (method::UI_BAR, Some(bar_params(*action, output.clone())))
         }
         Command::Panel { action } => (method::UI_PANEL, Some(panel_params(action))),
-        Command::Counter { action } => (
-            match action {
-                CounterAction::Get => method::COUNTER_GET,
-                CounterAction::Increment => method::COUNTER_INCREMENT,
-                CounterAction::Reset => method::COUNTER_RESET,
-            },
-            None,
-        ),
     };
     let paths = runtime_paths();
     match client::call(&paths.socket, method, params).await {
@@ -361,11 +343,16 @@ fn panel_params(action: &PanelAction) -> Value {
 fn describe(command: &Command, result: &Value) -> String {
     match command {
         Command::Status => format!(
-            "hf-shell {} (pid {}, up {})\nUI: {}\nprimary output: {}\nconfig: {}\nsocket: {}",
+            "hf-shell {} (pid {}, up {})\nUI: {}\nniri: {}\nprimary output: {}\nconfig: {}\nsocket: {}",
             result["version"].as_str().unwrap_or("?"),
             result["pid"],
             format_duration(result["uptime_secs"].as_u64().unwrap_or(0)),
             if result["ui_connected"].as_bool() == Some(true) {
+                "connected"
+            } else {
+                "not connected"
+            },
+            if result["niri_connected"].as_bool() == Some(true) {
                 "connected"
             } else {
                 "not connected"
@@ -396,7 +383,6 @@ fn describe(command: &Command, result: &Value) -> String {
             ),
             None => "no panel open".into(),
         },
-        Command::Counter { .. } => result["value"].to_string(),
         Command::Run => String::new(),
     }
 }

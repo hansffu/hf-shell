@@ -1,11 +1,15 @@
-# hf-shell-shot: ad-hoc screenshot for exploration (trying a palette, a
+#!/usr/bin/env bash
+# tests/e2e/shot.sh: ad-hoc screenshot for exploration (trying a palette, a
 # scale, a quick look). For reviewing UI changes, prefer the scenario
-# snapshots of hf-shell-e2e, which capture the same named states every run.
-# Requires lib.sh (concatenated in front by flake.nix).
+# snapshots of tests/e2e/headless.sh, which capture the same named states
+# every run. Run it from the dev shell, which provides the tools.
+set -euo pipefail
+# shellcheck source=tests/e2e/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 usage() {
   cat <<'USAGE'
-Usage: hf-shell-shot [options]
+Usage: tests/e2e/shot.sh [options]
   --bin PATH         hf-shell binary (default: `cargo build` of this repo)
   --qml DIR          QML directory (default: ./qml when building from the repo)
   --config FILE      config.toml to use (default: Stylix OneDark fixture,

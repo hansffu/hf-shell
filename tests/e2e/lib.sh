@@ -1,11 +1,18 @@
-# Shared helpers for the headless e2e tools (hf-shell-e2e, hf-shell-shot).
+# shellcheck shell=bash
+# Shared helpers for the headless e2e scripts (headless.sh, shot.sh), which
+# source this file.
 #
 # Runs the real backend + Quickshell UI inside headless sway (wlroots headless
 # backend, pixman renderer; Qt renders with Mesa llvmpipe), so it needs no
-# display, GPU, D-Bus or user session. flake.nix concatenates this file with
-# a tool script and provides the tools and the Mesa/fontconfig environment.
+# display, GPU, D-Bus or user session. The dev shell (flake.nix) provides the
+# tools and HF_E2E_EGL_VENDOR / HF_E2E_FONTCONFIG_FILE; everything else
+# comes from this directory, so editing tests/e2e/ never needs a rebuild.
 
-e2e_repo=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
+e2e_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+e2e_repo=$(cd "$e2e_dir/../.." && pwd)
+HF_E2E_FIXTURES=$e2e_dir/fixtures
+HF_E2E_VNC_CLICK=$e2e_dir/vnc-click.py
+HF_E2E_FAKE_NIRI=$e2e_dir/fake-niri.py
 bin=""
 qml=""
 keep=0
@@ -36,6 +43,19 @@ e2e_setup_env() {
   mkdir -p "$out" "$work/home" "$work/run"
   chmod 700 "$work/run"
 
+  if [ -z "${HF_E2E_EGL_VENDOR:-}" ] || [ -z "${HF_E2E_FONTCONFIG_FILE:-}" ] \
+    || ! command -v sway >/dev/null; then
+    echo "e2e: run inside the dev shell (nix develop): it provides sway," \
+      "wayvnc, Mesa and the pinned fonts" >&2
+    exit 1
+  fi
+  # Software OpenGL (llvmpipe) from the Nix store: sandboxes have no
+  # /run/opengl-driver and no /dev/dri. Pinned fonts (DejaVu only, no
+  # /etc/fonts) so screenshots are the same on any host.
+  export __EGL_VENDOR_LIBRARY_FILENAMES=$HF_E2E_EGL_VENDOR
+  export LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe
+  export FONTCONFIG_FILE=$HF_E2E_FONTCONFIG_FILE
+
   unset WAYLAND_DISPLAY WAYLAND_SOCKET DISPLAY SWAYSOCK NIRI_SOCKET I3SOCK \
     HF_SHELL_SOCKET HF_SHELL_THEME_CONFIG DBUS_SESSION_BUS_ADDRESS
   export HOME=$work/home
@@ -46,6 +66,12 @@ e2e_setup_env() {
   export LANG=C.UTF-8 TZ=${HF_E2E_TZ:-UTC}
   export WLR_BACKENDS=headless WLR_RENDERER=pixman WLR_LIBINPUT_NO_DEVICES=1
   export HF_SHELL_LOG=${HF_SHELL_LOG:-info}
+  # Desktop entries and icons come only from the fixtures (plus the
+  # fallback icon themes the backend appends); HfTest is a fixture theme
+  # whose icon only resolves when HF_SHELL_ICON_THEME reaches Quickshell.
+  export XDG_DATA_HOME=$work/home/.local/share
+  export XDG_DATA_DIRS=$HF_E2E_FIXTURES/data
+  export HF_SHELL_ICON_THEME=HfTest
 
   config=$XDG_CONFIG_HOME/hf-shell/config.toml
   # shellcheck disable=SC2034 # not every tool uses it
@@ -55,7 +81,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $sway_pid; do
+  for pid in $hf_pid $vnc_pids $niri_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -176,25 +202,58 @@ snapshot_rotate() { # dir
 # short-lived virtual keyboard before the key arrives.
 key() { wtype -s 100 -k "$1"; }
 
+vnc_socket() { # output
+  local sock=$work/vnc-$1.sock
+  if [ ! -S "$sock" ]; then
+    wayvnc --unix-socket --output="$1" --socket="$work/vncctl-$1.sock" \
+      "$sock" >"$out/wayvnc-$1.log" 2>&1 &
+    vnc_pids="$vnc_pids $!"
+    wait_for 5 test -S "$sock" || return 1
+  fi
+  echo "$sock"
+}
+
 # Left-click at logical coordinates on an output (default HEADLESS-1), through
 # a per-output wayvnc instance (see vnc-click.py for why).
 click() { # [--output NAME] x y
-  local output=HEADLESS-1
+  local output=HEADLESS-1 sock
   if [ "$1" = --output ]; then
     output=$2
     shift 2
   fi
-  local sock=$work/vnc-$output.sock
-  if [ ! -S "$sock" ]; then
-    wayvnc --unix-socket --output="$output" --socket="$work/vncctl-$output.sock" \
-      "$sock" >"$out/wayvnc-$output.log" 2>&1 &
-    vnc_pids="$vnc_pids $!"
-    wait_for 5 test -S "$sock" || return 1
-  fi
+  sock=$(vnc_socket "$output") || return 1
   python3 "$HF_E2E_VNC_CLICK" "$sock" \
     "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
     "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
 }
+
+# --- Fake niri ----------------------------------------------------------------
+# The compositor is sway, so niri's IPC is faked (fake-niri.py): it serves
+# the fixture state, applies focus actions, and logs them. The socket name
+# follows niri's, so the backend finds it by scanning $XDG_RUNTIME_DIR.
+niri_pid=""
+niri_socket=""
+niri_actions=""
+e2e_start_fake_niri() { # [state.json]
+  niri_socket=$XDG_RUNTIME_DIR/niri.wayland-1.e2e.sock
+  niri_actions=$out/niri-actions.log
+  rm -f "$niri_socket" "$work/niri.ctl"
+  mkfifo "$work/niri.ctl"
+  python3 "$HF_E2E_FAKE_NIRI" "$niri_socket" "${1:-$HF_E2E_FIXTURES/niri-state.json}" \
+    "$work/niri.ctl" "$niri_actions" >>"$out/fake-niri.log" 2>&1 &
+  niri_pid=$!
+  wait_for 5 test -S "$niri_socket"
+}
+e2e_stop_fake_niri() {
+  [ -n "$niri_pid" ] && kill "$niri_pid" 2>/dev/null
+  wait "$niri_pid" 2>/dev/null || true
+  niri_pid=""
+  rm -f "$niri_socket"
+}
+# Emit one niri event (JSON) from the fake.
+niri_event() { echo "$1" >"$work/niri.ctl"; }
+# The fake received this action (jq expression over each logged request).
+niri_got_action() { [ -f "$niri_actions" ] && jq -e -s "any(.[]; $1)" "$niri_actions"; }
 
 hf() { "$bin" "$@"; }
 ui_connected() { hf status 2>/dev/null | grep -q 'UI: connected'; }
@@ -205,4 +264,18 @@ e2e_start_shell() {
   "$bin" >"$out/hf-shell.log" 2>&1 &
   hf_pid=$!
   wait_for 20 ui_connected
+}
+
+# Hover at logical coordinates on HEADLESS-1 for SECONDS in the background
+# (the pointer leaves when the VNC client disconnects). Sets hover_pid.
+# shellcheck disable=SC2034 # used by the scenario, not every tool
+hover_pid=""
+hover() { # x y seconds
+  local sock
+  sock=$(vnc_socket HEADLESS-1) || return 1
+  python3 "$HF_E2E_VNC_CLICK" --hover "$3" "$sock" \
+    "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
+    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" &
+  # shellcheck disable=SC2034 # used by the scenario, not every tool
+  hover_pid=$!
 }

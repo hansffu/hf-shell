@@ -10,6 +10,9 @@ Singleton {
 
     // Connector names of outputs whose bar is hidden.
     property var hiddenBars: []
+    // Per output, the bar's inspectable widgets ({ workspaces, apps }),
+    // registered by Bar. Read by `ui inspect` only (not a binding source).
+    property var barWidgets: ({})
 
     function barVisible(output: string): bool {
         return !hiddenBars.includes(output);

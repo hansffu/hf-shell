@@ -26,7 +26,7 @@ infrastructure. "Depends:" lists hard prerequisites.
 - [X] Config watch via parent dir, 100 ms debounce, only-on-change publishing
 - [X] Theme singleton with AGS-equivalent derived colours (alpha/shade formulas)
 - [X] Vertical bar per screen: namespace =hf-shell-bar=, left/top/bottom, exclusive, no keyboard; clock (=SystemClock= minutes)
-- [X] Counter demo widget (backend-owned state)
+- [X] Counter demo widget (backend-owned state) — removed in M2
 - [X] Flake: package (no wrapper; paths baked in), devShell, checks; builds on nixos-26.05 (Quickshell 0.3.0) and unstable (0.3.2)
 - [X] README, AGENTS.md, this backlog
 
@@ -54,43 +54,49 @@ Depends: panel framework
 - [X] =hf-shell panel open|toggle NAME [--output]=, =panel close [NAME]= (wire method =ui.panel=); unknown panel/output or hidden bar → exit 1
 * TODO M1 leftovers (moved to their first consumer)
 - [ ] Dropdown/select component (AGS =Select.tsx=): don't fire on programmatic changes; defer model updates while open → M3 sound/settings
-- [ ] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible → M2
+- [X] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible (M2: rule in =services/niri.rs=, =niri.dismiss_panels= event; "opened" = a new window id after the initial window list, not a title change)
 - [ ] Escape from nested popups (tray menus, dropdowns) closes them first → with those components
 - [ ] Settings-panel override of the primary output → M3 settings panel
 - [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes → M3/M4
-- [ ] Per-monitor widgets: workspaces, workspace apps, notification button panel placement, screen toolkit pins → M2/M4/M5
-- [ ] =HF_SHELL_ICON_THEME= (default Papirus-Dark). =//@ pragma IconTheme= is static: options are a generated root QML file with the pragma, or setting the theme via Qt platform theme/env. Verify what works in 0.3.0 → M2 (first icon consumer: workspace apps)
-- [ ] Bundle fallback icon themes (AGS wrapper prefixed =XDG_DATA_DIRS= with adwaita + hicolor) → M2
-- [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly) → M2
+- [ ] Per-monitor widgets: notification button panel placement, screen toolkit pins → M4/M5 (workspaces, workspace apps: done in M2)
+- [X] =HF_SHELL_ICON_THEME= (default Papirus-Dark): Quickshell 0.3.0 reads =QS_ICON_THEME= at startup (=launch.cpp=); the supervisor sets it (M2, e2e-tested with a fixture theme)
+- [X] Bundle fallback icon themes: adwaita + hicolor appended to the UI's =XDG_DATA_DIRS= (baked in as =HF_SHELL_FALLBACK_DATA_DIRS=). Caveat: Qt only falls back through the theme's =Inherits= chain (GTK implicitly used Adwaita), so a theme that neither has nor inherits =application-x-executable= (or an uninstalled =HF_SHELL_ICON_THEME=) shows no fallback icon
+- [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly) → first symbolic-icon consumer (M3 audio/network/bluetooth); workspace apps use full-colour app icons, no snapshot showed a need
 - [ ] Silence or fix =qt.qpa.services= portal warning "Could not register app ID org.quickshell" (=//@ pragma AppId=, desktop file?) → M8
 - [ ] Port remaining derived roles as widgets need them (workspace empty, danger bg/hover, graph bg) — already defined in =Theme.qml=; verify visually against AGS screenshots → with the widgets
 - [ ] Font family/size parity with GTK defaults; badges (0.58rem bold pill, −0.25rem offset) → M4 notification badge
 - [X] Button metrics (1.5×1.75rem, 0.25rem radius) and hover/active states (=bar/BarButton.qml=)
+- [X] Bar 50% wider than AGS: 36 px (=Theme.barWidth=); buttons, panels and the scrim follow it. Pills fill the bar less the AGS 0.25rem margins (GTK stretched them; AGS =min-width= 0.875rem was only a minimum); icons stay 18 px
 
-* TODO M2 Niri integration (Rust)
-** TODO Niri IPC service                                             :preserve:
+* DONE M2 Niri integration (Rust)
+Scope as planned with the =thrikk= orchestrator; CLI kept minimal (=status= only, =niri msg= covers the rest); the user chose the official =niri-ipc= crate.
+** DONE Niri IPC service                                             :preserve:
 Depends: M0
-- [ ] Socket discovery: =$NIRI_SOCKET= if connectable, else scan =$XDG_RUNTIME_DIR/niri.*.sock= preferring =niri.$WAYLAND_DISPLAY.*=
-- [ ] Persistent event-stream connection (=EventStream=) + separate request connection; reconnect with backoff; degrade gracefully (empty workspaces) when niri is absent
-- [ ] State model: outputs, workspaces (idx, output, is_active, is_focused, is_urgent, windows), windows (app_id, title, workspace, layout position, is_focused, is_floating)
-- [ ] Publish fine-grained topics (e.g. =state.niri.workspaces=, =state.niri.windows=) only on change
-- [ ] Commands: focus workspace, focus window (=niri.focus_workspace=, =niri.focus_window=)
-- [ ] Consider the =niri-ipc= crate (matches niri's own types) vs hand-written serde types
-- [ ] Remove the counter demo (service, widget, CLI, protocol constants) once this service uses the same pattern :infra:
-** TODO Workspaces widget (per monitor)                              :preserve:
+- [X] Socket discovery: =$NIRI_SOCKET= if connectable, else scan =$XDG_RUNTIME_DIR/niri.*.sock= preferring =niri.$WAYLAND_DISPLAY.*=
+- [X] Persistent event-stream connection (=EventStream=) + separate request connection per action; reconnect with backoff (200 ms → 5 s, reset after a connection); without niri: =connected: false=, empty topics
+- [X] State model: workspaces, windows (=services/niri.rs=, reducer tolerant of unknown ids, unlike =niri_ipc::state= which panics). Outputs not modelled yet (no consumer)
+- [X] Topics =state.niri.workspaces= (with classes) and =state.niri.apps= (per output, ordered), pushed only on change, in a fixed order; =niri.dismiss_panels= event
+- [X] UI events =niri.focus_workspace=, =niri.focus_window= → niri actions. No CLI commands (decision: =niri msg action …= exists); =status= shows niri connected
+- [X] =niri-ipc= crate (official, from the niri repo), pinned to 26.4.0 (exact). Bump with niri: the crate isn't semver-stable, and an older niri missing a field fails to parse that event (logged, skipped). Events unknown to the crate are skipped, not fatal
+- [X] Remove the counter demo (service, widget, CLI, protocol constants) :infra:
+** DONE Workspaces widget (per monitor)                              :preserve:
 Depends: Niri IPC service
-- [ ] Only workspaces of this output (all if connector unknown), sorted by idx
-- [ ] Pill buttons, no label; click focuses
-- [ ] Classes: focused/active (is_active, focused id, or is_focused) → primary, 2.25rem tall vs 1.125rem; urgent → danger; empty (no windows, not active) → secondary at 0.35; hover shades
-- [ ] Animate height/colour changes (new; cheap in QML)                 :new:
-** TODO Workspace apps widget (per monitor)                          :preserve:
+- [X] Only workspaces of this output (all if niri doesn't know the output), sorted by idx
+- [X] Pill buttons, no label; click focuses
+- [X] Classes: active (is_active or is_focused) → primary, 36 px tall vs 18 px; urgent → danger; empty (no windows, not active) → secondary at 0.35; hover shades (AGS CSS precedence: hover > urgent > empty > active)
+- [X] Animate height/colour changes (120 ms)                            :new:
+- [X] Centred, but pushed below the top widgets on short outputs (overlapped at scale 2 on 720p; e2e check)
+** DONE Workspace apps widget (per monitor)                          :preserve:
 Depends: Niri IPC service, icon lookup
-- [ ] Windows of this output's active workspace (is_active → focused id → is_focused)
-- [ ] Order by =layout.pos_in_scrolling_layout= (column, row), then window id; floating last
-- [ ] 18px icon buttons; click focuses window; tooltip title → app_id; =focused= class
-- [ ] Icon lookup: =DesktopEntries.heuristicLookup= / byId (lowercased id without =.desktop=, or WM class), include NoDisplay entries; fallback app icon → raw app_id → =application-x-executable=
-** TODO Evaluate Quickshell protocol-level support                     :infra:
-- [ ] Niri advertises =ext-workspace-v1= and =wlr-foreign-toplevel=: =Quickshell.WindowManager= / =ToplevelManager= could cover basics without IPC. Decide per widget; niri IPC still needed for column/row layout and events
+- [X] Windows of this output's active workspace (is_active → is_focused)
+- [X] Order by =layout.pos_in_scrolling_layout= (column, row), then window id; floating last (also with a stale position)
+- [X] 18px icon buttons; click focuses window; tooltip title → app_id (=bar/BarTooltip.qml=, non-grabbing popup); focused = hover tint
+- [X] Icon lookup (=services/Icons.qml=): =DesktopEntries.heuristicLookup= (exact, lowercased, =StartupWMClass=; NoDisplay entries included) → entry icon → raw app_id → =application-x-executable=; absolute icon paths load as files
+** DONE Evaluate Quickshell protocol-level support                     :infra:
+- [X] Decided: niri IPC only. =Quickshell.WindowManager= (ext-workspace, in 0.3.0) has no windows per workspace (no "empty" class) or layout; =ToplevelManager= has no workspace or position; neither has niri's events (auto-close). One source keeps the e2e fake deterministic
+** TODO M2 follow-ups
+- [ ] Manual check on real niri: discovery from a niri session, workspace/app updates while switching/moving windows, auto-close on window open/focus, tooltip popup placement next to the bar (xdg popup on a layer surface), icons with Papirus-Dark
+- [ ] Unknown-output fallbacks (all workspaces / focused output's apps) are untested: Quickshell always names screens in e2e
 
 * TODO M3 Core widgets
 ** TODO Clock popover                                                :preserve:
@@ -250,19 +256,19 @@ Depends: M1 panel framework
 - [ ] Memory baseline per monitor count
 ** TODO Testing                                                           :infra:
 - [ ] Rust unit tests for every ported rule (sorting, thresholds, parsing)
-- [ ] Integration test: backend + fake UI client over the socket (exists for counter/ping; extend per service)
+- [ ] Integration test: backend + fake UI client over the socket (exists for ping, primary output, niri with a fake niri socket; extend per service)
 - [ ] =qmllint= in =nix flake check= (needs Quickshell type info + =qs.*= import resolution, e.g. via Quickshell's generated =.qmlls.ini=/vfs)
 - [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md
-- [X] =hf-shell-shot=: ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
+- [X] =tests/e2e/shot.sh= (was =hf-shell-shot=): ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
 - [X] Fix: bar surface was created opaque before the theme arrived, so =background_opacity= never applied (=surfaceFormat.opaque: false=; e2e check added)
-- [X] Headless e2e test: =hf-shell-e2e= (headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox
+- [X] Headless e2e test: =tests/e2e/headless.sh= (was =hf-shell-e2e=; headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox
 - [X] Hermetic e2e fonts: own fonts.conf with fontconfig's alias rules from the store (host =/etc/fonts= made sandbox screenshots fall back to a serif font); =fc-match= checks; passes in a Goblins sandbox (no nix, no /dev/dri, no display)
-- [ ] Add =hf-shell-e2e= as a flake check (=checks.e2e=, wraps =--bin= in a =runCommand=)
-- [X] =ui inspect=: UI-reported state (counter, bars, theme, screens, primary output, panel + panel content) for e2e waits/assertions; extend per widget
+- [ ] Add the e2e scenario as a flake check (=checks.e2e=: =runCommand= with the dev shell's tools running =tests/e2e/headless.sh --bin=)
+- [X] =ui inspect=: UI-reported state (bars incl. workspaces/apps, niri, icon theme, theme, screens, primary output, panel + panel content) for e2e waits/assertions; extend per widget
 - [X] Synthetic input in e2e: =key= (wtype) and =click= (wayvnc + stdlib RFB client =vnc-click.py=; wlrctl's one-shot pointer never reaches clients); hotplug helpers
-- [ ] In a Goblins sandbox the dev shell's =hf-shell-e2e= embeds the scenario from the last devshell refresh; edited scenarios need a refresh (or a wrapper that prefers the working tree's =tests/e2e/= when run inside the repo) :infra:
-- [X] Scenario snapshots in e2e (=snapshot NAME= waits for a settled frame; overview.png; previous run kept); replaces before/after via =hf-shell-shot=
-- [ ] Fake niri IPC socket for e2e once M2 lands (deterministic workspaces/windows)
+- [X] E2E scripts are no longer Nix packages (they embedded the scenario at build time, so every edit needed a dev shell refresh): the dev shell provides the tools and =HF_E2E_EGL_VENDOR= / =HF_E2E_FONTCONFIG_FILE=; =tests/e2e/*.sh= run from the working tree; =shellcheck= in the dev shell :infra:
+- [X] Scenario snapshots in e2e (=snapshot NAME= waits for a settled frame; overview.png; previous run kept); replaces before/after via =shot.sh=
+- [X] Fake niri IPC socket for e2e (=tests/e2e/fake-niri.py=: fixture state, scripted events via FIFO, applies and logs focus actions)
 - [ ] Occasional fidelity check against real niri (patched headless niri or NixOS VM test)
 ** TODO Parity and cut-over
 - [ ] Side-by-side checklist against =ags-final= for every :preserve: item above

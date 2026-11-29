@@ -1,5 +1,9 @@
-# hf-shell-e2e: end-to-end scenario in headless sway.
-# Requires lib.sh (concatenated in front by flake.nix).
+#!/usr/bin/env bash
+# tests/e2e/headless.sh: end-to-end scenario in headless sway. Run it from
+# the dev shell, which provides the tools (see lib.sh).
+set -euo pipefail
+# shellcheck source=tests/e2e/lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 #
 # The scenario drives the shell through the CLI and asserts on CLI output and
 # sampled pixels. At meaningful steps it calls `snapshot NAME`, which saves a
@@ -9,7 +13,7 @@
 
 usage() {
   cat <<'USAGE'
-Usage: hf-shell-e2e [--bin PATH] [--qml DIR] [--scale N] [--shots DIR | --no-shots] [--keep]
+Usage: tests/e2e/headless.sh [--bin PATH] [--qml DIR] [--scale N] [--shots DIR | --no-shots] [--keep]
   --bin PATH   hf-shell binary to test (default: `cargo build` of this repo)
   --qml DIR    QML directory (default: ./qml when building from the repo,
                the binary's installed QML when --bin is given)
@@ -93,7 +97,6 @@ use_fixture() { # name
 }
 
 ping_sees_output() { hf ui ping | grep -q 'HEADLESS-1'; }
-counter_is() { [ "$(hf counter get)" = "$1" ]; }
 # State as the UI itself reports it (`hf-shell ui inspect`), via a jq path.
 ui_field_is() { # jq-path expected
   local got
@@ -102,7 +105,7 @@ ui_field_is() { # jq-path expected
   [ "$got" = "$2" ]
 }
 
-# Colour of a pixel inside the bar, near the bottom (below clock and counter).
+# Colour of a pixel inside the bar, near the bottom (below everything drawn).
 # Coordinates are logical, so this works at any scale.
 logical_width=$(awk -v w="${snap_size%x*}" -v s="$snap_scale" 'BEGIN { printf "%d", w / s }')
 logical_height=$(awk -v h="${snap_size#*x}" -v s="$snap_scale" 'BEGIN { printf "%d", h / s }')
@@ -149,6 +152,7 @@ check "fonts are hermetic: monospace is DejaVu Sans Mono" font_family_is monospa
 wallpaper=5b4a8a
 use_fixture stylix-onedark
 e2e_start_sway "$snap_size" "$snap_scale" "#$wallpaper"
+e2e_start_fake_niri || true
 e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
@@ -156,33 +160,112 @@ check "UI connects to the backend" ui_connected
 check "ui ping reaches QML and sees HEADLESS-1" ping_sees_output
 # 0.7 * 21242b + 0.3 * 5b4a8a = 322f47: the bar blends with what is behind it.
 check "bar uses the configured palette and opacity" wait_for 10 bar_pixel_near 322f47
+check "bar is 36 px wide (1.5x the AGS 24 px)" ui_field_is '.bars[0].width' 36
+check "bar is drawn 36 px wide" pixel_is 35 $((logical_height - 20)) 322f47
+check "...and no wider" pixel_is 36 $((logical_height - 20)) "$wallpaper"
 snapshot 01-startup
 check "second instance is refused (exit 1)" exits_with 1 timeout 5 "$bin" run
 
-check "counter starts at 0" counter_is 0
-hf counter increment >/dev/null || true
-check "counter increment is owned by the backend" counter_is 1
-check "UI shows the pushed counter value" wait_for 5 ui_field_is .counter 1
-snapshot 02-counter-incremented
+# --- Niri: workspaces and workspace apps (fake niri, fixtures) --------------
+check "status shows niri connected" sh -c "'$bin' status | grep -q 'niri: connected'"
+check "workspaces of HEADLESS-1, by idx" wait_for 5 ui_field_is '.bars[0].workspaces | map(.id) | join(",")' 1,2,3
+check "workspace classes from niri: active, empty, plain" ui_field_is '.bars[0].workspaces | map([.active, .empty] | map(tostring) | join("/")) | join(" ")' 'true/false false/true false/false'
+check "pills fill the bar less AGS margins (36 - 2*4 px)" ui_field_is '.bars[0].workspaces | map(.width) | join(",")' 28,28,28
+check "active workspace pill is tall" wait_for 5 ui_field_is '.bars[0].workspaces | map(.height) | join(",")' 36,18,18
+check "apps of the active workspace in layout order (floating last)" ui_field_is '.bars[0].apps | map(.id) | join(",")' 101,103,102,104
+check "focused window is marked" ui_field_is '.bars[0].apps | map(select(.focused) | .id) | join(",")' 101
+check "QS_ICON_THEME comes from HF_SHELL_ICON_THEME" ui_field_is .iconTheme HfTest
+check "icons: desktop entry, themed NoDisplay entry, fallback" wait_for 5 ui_field_is '.bars[0].apps | map(.icon) | join(",")' hf-test-app,application-x-executable,hf-themed,hf-test-app
+check "every app icon loaded" wait_for 5 ui_field_is '[.bars[0].apps[].iconLoaded] | all' true
+pill() { # workspace-id -> "x y" of its pill on HEADLESS-1
+  hf --json ui inspect | jq -r ".bars[0].workspaces[] | select(.id == $1) | \"\\(.x) \\(.y)\""
+}
+app_xy() { # window-id -> "x y" of its app button on HEADLESS-1
+  hf --json ui inspect | jq -r ".bars[0].apps[] | select(.id == $1) | \"\\(.x) \\(.y)\""
+}
+pixel_xy_is() { # "x y" colour
+  # shellcheck disable=SC2086 # "x y"
+  pixel_is $1 "$2"
+}
+primary=$(hf --json ui inspect | jq -r '.theme.primary | ltrimstr("#")')
+check "active pill is drawn in the primary colour" wait_for 5 pixel_xy_is "$(pill 1)" "$primary"
+check "desktop-entry icon is drawn" wait_for 5 pixel_xy_is "$(app_xy 101)" 00ff00
+check "theme-only icon is drawn" pixel_xy_is "$(app_xy 102)" ff00ff
+check "workspaces stay below the apps on short outputs" ui_field_is '([.bars[0].workspaces[].top] | min) >= ([.bars[0].apps[].bottom] | max)' true
+snapshot 02-niri-workspaces
+
+# shellcheck disable=SC2046 # "x y"
+click $(pill 2) || true
+check "clicking a pill asks niri to focus that workspace" wait_for 5 niri_got_action '.Action.FocusWorkspace.reference.Id == 2'
+check "UI follows niri's focus change" wait_for 5 ui_field_is '.bars[0].workspaces | map(select(.active) | .id) | join(",")' 2
+check "apps follow the active workspace (now empty)" ui_field_is '.bars[0].apps | length' 0
+snapshot 03-niri-workspace-2
+# shellcheck disable=SC2046 # "x y"
+click $(pill 1) || true
+check "clicking back restores workspace 1's apps" wait_for 5 ui_field_is '.bars[0].apps | length' 4
+# shellcheck disable=SC2046 # "x y"
+click $(app_xy 102) || true
+check "clicking an app asks niri to focus the window" wait_for 5 niri_got_action '.Action.FocusWindow.id == 102'
+check "UI marks the newly focused window" wait_for 5 ui_field_is '.bars[0].apps | map(select(.focused) | .id) | join(",")' 102
+
+# shellcheck disable=SC2046 # "x y"
+hover $(app_xy 101) 4 || true
+check "hovering an app shows its title as tooltip" wait_for 5 ui_field_is '.bars[0].apps[0] | "\(.tooltipShown) \(.tooltip)"' 'true Test app'
+check "untitled window's tooltip is its app id" ui_field_is '.bars[0].apps[1].tooltip' unknown.app
+snapshot 04-app-tooltip "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 220 * s, 160 * s }')"
+wait "$hover_pid" 2>/dev/null || true
+
+# Auto-close: panels close on window opened, window focused and workspace
+# focused, not on title changes, unfocused activation or focus to nothing.
+win_json() { # id workspace title column -> niri window JSON (tiled, row 1)
+  jq -nc --argjson id "$1" --argjson ws "$2" --arg t "$3" --argjson col "$4" '{id: $id, title: $t,
+    app_id: "hf-test-app", pid: null, workspace_id: $ws, is_focused: false, is_floating: false,
+    is_urgent: false, focus_timestamp: null, layout: {pos_in_scrolling_layout: [$col, 1], tile_size: [1, 1],
+    window_size: [1, 1], tile_pos_in_workspace_view: null, window_offset_in_tile: [0, 0]}}'
+}
+hf panel open clock >/dev/null || true
+check "panel open before niri events" wait_for 5 ui_field_is .panel.name clock
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 101 1 'Renamed' 1)}}"
+check "title change reaches the UI" wait_for 5 ui_field_is '.bars[0].apps[0].tooltip' Renamed
+niri_event '{"WorkspaceActivated":{"id":12,"focused":false}}'
+check "unfocused activation reaches the UI" wait_for 5 ui_field_is '.niri.active | join(",")' 1,12
+niri_event '{"WindowFocusChanged":{"id":null}}'
+check "focus to no window reaches the UI" wait_for 5 ui_field_is '[.bars[0].apps[] | select(.focused)] | length' 0
+check "...and none of them closed the panel" ui_field_is .panel.name clock
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 106 1 'Opened' 3)}}"
+check "a newly opened window closes the panel" wait_for 5 ui_field_is .panel null
+check "the new window shows up in the bar" ui_field_is '.bars[0].apps | map(.id) | join(",")' 101,103,102,106,104
+hf panel open clock >/dev/null || true
+check "panel reopens" wait_for 5 ui_field_is .panel.name clock
+niri_event '{"WindowFocusChanged":{"id":103}}'
+check "focusing a window closes the panel" wait_for 5 ui_field_is .panel null
+hf panel open clock >/dev/null || true
+check "panel reopens" wait_for 5 ui_field_is .panel.name clock
+niri_event '{"WorkspaceActivated":{"id":3,"focused":true}}'
+check "focusing a workspace closes the panel" wait_for 5 ui_field_is .panel null
+niri_event '{"WorkspaceActivated":{"id":1,"focused":true}}'
+check "back on workspace 1" wait_for 5 ui_field_is '.bars[0].workspaces | map(select(.active) | .id) | join(",")' 1
+niri_event '{"WorkspaceActivated":{"id":11,"focused":false}}'
+check "HEADLESS-2 back on workspace 11" wait_for 5 ui_field_is '.niri.active | join(",")' 1,11
 
 write_config 305020 ff8800
 check "config change applies without restart" wait_for 5 bar_pixel_is 305020
 write_config 305020 '#zzz'
 check "invalid colour falls back to the default theme" wait_for 5 bar_pixel_is 1c1e24
-snapshot 03-invalid-config-defaults
+snapshot 05-invalid-config-defaults
 write_config 305020 ff8800
 check "valid config is picked up again" wait_for 5 bar_pixel_is 305020
 
 hf bar hide >/dev/null || true
 check "bar hide removes the bar" wait_for 5 bar_pixel_is "$wallpaper"
-snapshot 04-bar-hidden
+snapshot 05b-bar-hidden
 hf bar show >/dev/null || true
 check "bar show brings it back" wait_for 5 bar_pixel_is 305020
 check "bar --output with unknown output fails (exit 1)" exits_with 1 hf bar hide --output NOPE-1
 
 # --- Panels -----------------------------------------------------------------
 # Inside the panel (right of the bar, below its top edge) vs the wallpaper.
-panel_x=30
+panel_x=42 # inside the panel padding, right of the bar
 panel_y=120
 panel_crop=$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 440 * s, 420 * s }')
 this_month=$(date -u +%Y-%m)
@@ -253,6 +336,8 @@ check "panel close closes any panel" wait_for 5 ui_field_is .panel null
 # A compact second output: the panel must fit (and scroll) on it.
 e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
 check "hotplugged output gets a bar" wait_for 10 ui_field_is '.bars | length' 2
+check "second bar shows HEADLESS-2's workspaces" wait_for 5 ui_field_is '.bars[1].workspaces | map(.id) | join(",")' 11,12
+check "second bar shows HEADLESS-2's apps" ui_field_is '.bars[1].apps | map(.id) | join(",")' 201
 check "primary stays on the first output" ui_field_is .primaryOutput HEADLESS-1
 write_config 305020 ff8800 1.0 '[outputs]
 primary = ["HEADLESS-2"]'
@@ -278,11 +363,19 @@ check "primary falls back to the remaining output" wait_for 5 ui_field_is .prima
 write_config 305020 ff8800
 snapshot 08-after-unplug
 
+e2e_stop_fake_niri
+check "niri exiting is noticed" wait_for 5 sh -c "'$bin' status | grep -q 'niri: not connected'"
+check "without niri the bar shows no workspaces" wait_for 5 ui_field_is '.bars[0].workspaces | length' 0
+check "...and no apps" ui_field_is '.bars[0].apps | length' 0
+snapshot 08b-niri-gone
+e2e_start_fake_niri || true
+check "backend reconnects when niri is back" wait_for 10 ui_field_is '.bars[0].workspaces | map(.id) | join(",")' 1,2,3
+
 old_ui=$(ui_pid) || true
 { [ -n "$old_ui" ] && kill "$old_ui"; } 2>/dev/null || true
 check "killed UI process exits" wait_for 5 sh -c "! kill -0 ${old_ui:-0}"
 check "backend restarts the UI" wait_for 15 ui_connected
-check "backend state survives the UI restart" counter_is 1
+check "restarted UI gets niri state from the backend" wait_for 10 ui_field_is '.bars[0].apps | length' 4
 check "restarted UI draws the bar" wait_for 10 bar_pixel_is 305020
 check "restarted UI gets the primary output" wait_for 5 ui_field_is .primaryOutput HEADLESS-1
 snapshot 09-after-ui-restart

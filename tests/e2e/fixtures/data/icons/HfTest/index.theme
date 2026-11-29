@@ -1,0 +1,12 @@
+[Icon Theme]
+Name=HfTest
+Comment=e2e fixture: an icon that only resolves when this theme is active; inherits Adwaita like full themes do (generic fallback icons)
+Inherits=Adwaita,hicolor
+Directories=scalable/apps
+
+[scalable/apps]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Applications

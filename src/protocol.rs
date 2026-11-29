@@ -20,16 +20,13 @@ pub mod method {
 
     // CLI → backend, answered by the backend.
     pub const STATUS: &str = "status";
-    pub const COUNTER_GET: &str = "counter.get";
-    pub const COUNTER_INCREMENT: &str = "counter.increment";
-    pub const COUNTER_RESET: &str = "counter.reset";
 
     /// Prefix for commands the backend forwards to the UI unchanged.
     pub const UI_PREFIX: &str = "ui.";
     /// CLI → backend → UI. Result: `{ "pong": true, "screens": [..] }`.
     pub const UI_PING: &str = "ui.ping";
     /// CLI → backend → UI. Result: the state the UI holds/renders, e.g.
-    /// `{ "connected", "counter", "bars": [{ "output", "visible" }], "theme": {..} }`.
+    /// `{ "connected", "bars": [{ "output", "visible" }], "theme": {..}, "niri": {..} }`.
     pub const UI_INSPECT: &str = "ui.inspect";
     /// CLI → backend → UI. Params: `{ "action": "toggle"|"show"|"hide", "output": string|null }`.
     pub const UI_BAR: &str = "ui.bar";
@@ -40,13 +37,28 @@ pub mod method {
     /// UI → backend notification, sent right after `hello` and whenever the
     /// set of screens changes. Params: `{ "names": [connector, ..] }`.
     pub const UI_SCREENS: &str = "ui.screens";
+    /// UI → backend notification. Params: `{ "id": workspace id }`.
+    pub const NIRI_FOCUS_WORKSPACE: &str = "niri.focus_workspace";
+    /// UI → backend notification. Params: `{ "id": window id }`.
+    pub const NIRI_FOCUS_WINDOW: &str = "niri.focus_window";
 
     // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
     pub const STATE_THEME: &str = "state.theme";
     pub const STATE_OUTPUTS: &str = "state.outputs";
-    pub const STATE_COUNTER: &str = "state.counter";
     /// `{ "name": string|null }`: the resolved primary output.
     pub const STATE_PRIMARY_OUTPUT: &str = "state.primary_output";
+    /// `{ "connected": bool, "workspaces": [{ "id", "idx", "name", "output",
+    /// "active", "urgent", "empty" }] }`, sorted by (output, idx).
+    pub const STATE_NIRI_WORKSPACES: &str = "state.niri.workspaces";
+    /// `{ "focused_output": string|null, "outputs": { connector: [{ "id",
+    /// "app_id", "title", "focused" }] } }`: windows of each output's active
+    /// workspace, in layout order.
+    pub const STATE_NIRI_APPS: &str = "state.niri.apps";
+
+    /// backend → UI notification (an event, not state): a niri event that
+    /// closes an open panel (window opened, window focused, workspace
+    /// focused). No params.
+    pub const NIRI_DISMISS_PANELS: &str = "niri.dismiss_panels";
 }
 
 /// Error codes. -32xxx below -32000 are JSON-RPC standard codes.
@@ -195,11 +207,11 @@ mod tests {
         ));
 
         let note: Message =
-            serde_json::from_str(r#"{"jsonrpc":"2.0","method":"counter.increment"}"#).unwrap();
+            serde_json::from_str(r#"{"jsonrpc":"2.0","method":"niri.focus_window"}"#).unwrap();
         assert!(matches!(
             note.kind(),
             Kind::Notification {
-                method: "counter.increment"
+                method: "niri.focus_window"
             }
         ));
 
@@ -211,10 +223,11 @@ mod tests {
 
     #[test]
     fn serialises_without_empty_fields() {
-        let line = Message::notification(method::STATE_COUNTER, json!({"value": 2})).to_line();
+        let line =
+            Message::notification(method::STATE_PRIMARY_OUTPUT, json!({"name": "DP-1"})).to_line();
         assert_eq!(
             line,
-            "{\"jsonrpc\":\"2.0\",\"method\":\"state.counter\",\"params\":{\"value\":2}}\n"
+            "{\"jsonrpc\":\"2.0\",\"method\":\"state.primary_output\",\"params\":{\"name\":\"DP-1\"}}\n"
         );
     }
 

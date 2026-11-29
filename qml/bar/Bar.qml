@@ -35,6 +35,8 @@ PanelWindow {
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
     Column {
+        id: topColumn
+
         anchors {
             top: parent.top
             left: parent.left
@@ -50,9 +52,33 @@ PanelWindow {
             output: bar.modelData?.name ?? ""
         }
 
-        Counter {
+        WorkspaceApps {
+            id: workspaceApps
+
             anchors.horizontalCenter: parent.horizontalCenter
+            topPadding: 4 // AGS: 0.5rem margin, less the column spacing
+            output: bar.modelData?.name ?? ""
         }
+    }
+
+    // Centred, like the AGS centre box, but pushed down rather than
+    // overlapping the top widgets on short outputs.
+    Workspaces {
+        id: workspaces
+
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.max(topColumn.y + topColumn.height + 4, (bar.height - height) / 2)
+        output: bar.modelData?.name ?? ""
+    }
+
+    // For `ui inspect`.
+    Component.onCompleted: UiState.barWidgets[modelData.name] = {
+        workspaces: workspaces,
+        apps: workspaceApps
+    }
+    Component.onDestruction: {
+        if (UiState.barWidgets[modelData?.name]?.workspaces === workspaces)
+            delete UiState.barWidgets[modelData.name];
     }
 
     PanelHost {

@@ -6,7 +6,7 @@ state and custom integrations, and doubles as a CLI for keybindings.
 
 > **Migration in progress.** This branch replaces the AGS/Astal implementation
 > (still on `main` and tagged `ags-final`). It currently ships the bar with a
-> clock and its calendar panel; see [TODO.org](TODO.org) for the backlog.
+> clock and its calendar panel, and niri workspaces and workspace apps; see [TODO.org](TODO.org) for the backlog.
 
 ## Install
 
@@ -36,13 +36,12 @@ Every other subcommand talks to the running shell:
 
 | Command | Effect |
 | --- | --- |
-| `hf-shell status` | Version, uptime, primary output, config path, whether the UI is connected |
+| `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, config path |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
 | `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`); one panel is open at a time |
 | `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
-| `hf-shell counter get\|increment\|reset` | Demo of backend-owned state (temporary) |
 
 Add `--json` for machine-readable output. Exit codes: `0` success, `1` error,
 `2` shell not running or UI not connected.
@@ -63,6 +62,27 @@ anywhere outside them; clicking another bar button switches panels.
 If the UI process crashes or is killed (e.g. `pkill quickshell`), the backend
 restarts it with backoff and restores its state; killing `hf-shell` also stops
 the UI.
+
+## Niri
+
+The bar shows, per output, niri's workspaces (pills, centred; click to focus)
+and the windows of that output's active workspace (app icons in column/row
+order, floating windows last; click to focus, hover for the title). Open
+panels close when a window opens, a window gets focus, or a workspace is
+focused.
+
+The backend connects to `$NIRI_SOCKET` (or finds `niri.*.sock` in
+`$XDG_RUNTIME_DIR`) using niri's `niri-ipc` crate, pinned to one niri release
+(`Cargo.toml`); bump it together with niri. Events a newer niri adds are
+skipped. Without niri the bar simply shows no workspaces, and the backend
+reconnects when niri comes back.
+
+App icons come from the window's desktop entry (matched by app id,
+case-insensitively or via `StartupWMClass`; hidden entries count), else an
+icon named like the app id, else `application-x-executable`, looked up in
+`HF_SHELL_ICON_THEME`. The package adds Adwaita and hicolor as fallback icon
+directories; note that Qt (unlike GTK) only falls back to them through the
+theme's `Inherits=` chain.
 
 ## Theming
 
@@ -140,7 +160,8 @@ Find connector names with `niri msg outputs`. If none of the listed outputs is c
 | Variable | Purpose |
 | --- | --- |
 | `HF_SHELL_THEME_CONFIG` | Config file path (default `$XDG_CONFIG_HOME/hf-shell/config.toml`) |
-| `HF_SHELL_ICON_THEME` | Icon theme (default `Papirus-Dark`; not yet wired up in the Quickshell UI) |
+| `HF_SHELL_ICON_THEME` | Icon theme for app icons (default `Papirus-Dark`; passed to Quickshell as `QS_ICON_THEME`) |
+| `NIRI_SOCKET` | niri IPC socket (set by niri; otherwise found in `$XDG_RUNTIME_DIR`) |
 | `HF_SHELL_SOCKET` | Control socket (default `$XDG_RUNTIME_DIR/hf-shell/hf-shell.sock`); a different socket gives an independent instance |
 | `HF_SHELL_LOG` | Backend log filter, e.g. `debug` or `hf_shell::server=debug` (default `info`) |
 | `HF_SHELL_QML_DIR` | Run QML from this directory instead of the installed copy (development; enables hot reload) |
@@ -158,14 +179,17 @@ nix build                 # packaged build (also runs the tests)
 End-to-end test (no display needed, works in sandboxed shells):
 
 ```sh
-nix develop -c hf-shell-e2e           # builds ./ and tests it in headless sway
-hf-shell-e2e --bin ./result/bin/hf-shell   # test a packaged build instead
-hf-shell-e2e --scale 2                # same scenario at HiDPI
-hf-shell-e2e --keep                   # keep logs as well
-hf-shell-shot --config my.toml        # ad-hoc screenshot (exploration)
+nix develop                           # provides sway, wayvnc, Mesa, pinned fonts, …
+tests/e2e/headless.sh                 # builds ./ and tests it in headless sway
+tests/e2e/headless.sh --bin ./result/bin/hf-shell   # test a packaged build instead
+tests/e2e/headless.sh --scale 2       # same scenario at HiDPI
+tests/e2e/headless.sh --keep          # keep logs as well
+tests/e2e/shot.sh --config my.toml    # ad-hoc screenshot (exploration)
 ```
 
-It runs the real backend and Quickshell UI in headless sway with software OpenGL, drives a scenario through the CLI, asserts on UI state (`hf-shell ui inspect`) and screen pixels, and saves a named screenshot at each scenario step in `.shots/e2e/` (plus `overview.png`; the previous run is kept in `.shots/e2e-prev/`). See `tests/e2e/headless.sh`.
+The scripts run straight from the working tree; the dev shell only provides the tools, so editing `tests/e2e/` needs no rebuild.
+
+It runs the real backend and Quickshell UI in headless sway with software OpenGL, fakes niri's IPC socket (`tests/e2e/fake-niri.py`, fixture state in `tests/e2e/fixtures/`), drives a scenario through the CLI, asserts on UI state (`hf-shell ui inspect`) and screen pixels, and saves a named screenshot at each scenario step in `.shots/e2e/` (plus `overview.png`; the previous run is kept in `.shots/e2e-prev/`). See `tests/e2e/headless.sh`.
 
 `cargo run` uses `./qml` directly, so QML edits reload live; Rust changes need a restart. To try a build next to a running shell, give it its own socket: `HF_SHELL_SOCKET=/tmp/hf-dev.sock cargo run` (both bars will reserve space).
 
