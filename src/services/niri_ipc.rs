@@ -11,9 +11,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use niri_ipc::{Action, Reply, Request, WorkspaceReferenceArg};
+use niri_ipc::{Action, Reply, Request, Response, WorkspaceReferenceArg};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
+use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::{broadcast, watch};
 
 use super::niri::{AppsView, State, WorkspacesView, parse_event};
@@ -21,6 +22,20 @@ use super::niri::{AppsView, State, WorkspacesView, parse_event};
 const MIN_BACKOFF: Duration = Duration::from_millis(200);
 const MAX_BACKOFF: Duration = Duration::from_secs(5);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(2);
+/// Connect + EventStream handshake + first event (niri sends its initial
+/// state right away) per candidate socket; a socket that doesn't get there
+/// in time is skipped.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(1);
+
+type EventLines = tokio::io::Lines<BufReader<tokio::net::unix::OwnedReadHalf>>;
+
+/// A validated event stream: its first event line, the rest of the
+/// stream, and the write half (kept open).
+struct EventStream {
+    first: String,
+    lines: EventLines,
+    _write: OwnedWriteHalf,
+}
 
 /// Where to look for niri's socket.
 #[derive(Debug, Clone, Default)]
@@ -71,10 +86,21 @@ impl Discovery {
         self.env_socket.iter().cloned().chain(found).collect()
     }
 
-    async fn connect(&self) -> Option<(PathBuf, UnixStream)> {
-        for path in self.candidates() {
-            if let Ok(stream) = UnixStream::connect(&path).await {
-                return Some((path, stream));
+    /// The first candidate that accepts an event stream and sends its first
+    /// event, with the stream (that event already read off it) and its
+    /// write half (kept open: closing it may end the stream).
+    async fn connect(&self) -> Option<(PathBuf, EventStream)> {
+        let this = self.clone();
+        let candidates = tokio::task::spawn_blocking(move || this.candidates())
+            .await
+            .unwrap_or_default();
+        for path in candidates {
+            match tokio::time::timeout(HANDSHAKE_TIMEOUT, open_event_stream(&path)).await {
+                Ok(Ok(stream)) => return Some((path, stream)),
+                Ok(Err(err)) => {
+                    tracing::debug!(socket = %path.display(), %err, "not a usable niri socket")
+                }
+                Err(_) => tracing::debug!(socket = %path.display(), "niri socket timed out"),
             }
         }
         None
@@ -195,38 +221,78 @@ impl Niri {
         }
     }
 
-    async fn stream_events(&self, stream: UnixStream) -> std::io::Result<()> {
-        let (read, mut write) = stream.into_split();
-        write
-            .write_all(request_line(&Request::EventStream).as_bytes())
-            .await?;
-        let mut lines = BufReader::new(read).lines();
-        let Some(reply) = lines.next_line().await? else {
-            return Ok(());
-        };
-        if let Err(err) = serde_json::from_str::<Reply>(&reply)? {
+    async fn stream_events(&self, stream: EventStream) -> std::io::Result<()> {
+        let EventStream {
+            first,
+            mut lines,
+            _write,
+        } = stream;
+        let mut state = State::default();
+        self.handle_event(&mut state, &first);
+        while let Some(line) = lines.next_line().await? {
+            self.handle_event(&mut state, &line);
+        }
+        Ok(())
+    }
+
+    fn handle_event(&self, state: &mut State, line: &str) {
+        match parse_event(line) {
+            Ok(Some(event)) => {
+                let dismiss = state.apply(event);
+                self.publish(state, true);
+                if dismiss {
+                    let _ = self.dismiss.send(());
+                }
+            }
+            // Still connected: publish so `connected` flips even when the
+            // first event is one the shell skips.
+            Ok(None) => self.publish(state, true),
+            Err(err) => {
+                tracing::warn!(%err, line, "unparseable niri event");
+                self.publish(state, true);
+            }
+        }
+    }
+}
+
+/// Connect and request the event stream; Err unless niri accepts it
+/// (`Handled`) and sends a parseable first event.
+async fn open_event_stream(path: &Path) -> std::io::Result<EventStream> {
+    let (read, mut write) = UnixStream::connect(path).await?.into_split();
+    write
+        .write_all(request_line(&Request::EventStream).as_bytes())
+        .await?;
+    let mut lines = BufReader::new(read).lines();
+    let reply = lines
+        .next_line()
+        .await?
+        .ok_or_else(|| std::io::Error::other("closed before replying"))?;
+    match serde_json::from_str::<Reply>(&reply)? {
+        Ok(Response::Handled) => {}
+        Ok(other) => {
+            return Err(std::io::Error::other(format!(
+                "unexpected event stream reply: {other:?}"
+            )));
+        }
+        Err(err) => {
             return Err(std::io::Error::other(format!(
                 "niri refused the event stream: {err}"
             )));
         }
-
-        let mut state = State::default();
-        self.publish(&state, true);
-        while let Some(line) = lines.next_line().await? {
-            match parse_event(&line) {
-                Ok(Some(event)) => {
-                    let dismiss = state.apply(event);
-                    self.publish(&state, true);
-                    if dismiss {
-                        let _ = self.dismiss.send(());
-                    }
-                }
-                Ok(None) => {}
-                Err(err) => tracing::warn!(%err, line, "unparseable niri event"),
-            }
-        }
-        Ok(())
     }
+    let first = lines
+        .next_line()
+        .await?
+        .ok_or_else(|| std::io::Error::other("closed before the initial state"))?;
+    // A known event, or a well-formed one from a newer niri; anything else
+    // is not a niri we can follow.
+    parse_event(&first)
+        .map_err(|err| std::io::Error::other(format!("unparseable initial event: {err}")))?;
+    Ok(EventStream {
+        first,
+        lines,
+        _write: write,
+    })
 }
 
 fn request_line(request: &Request) -> String {
@@ -267,7 +333,17 @@ pub mod tests {
     }
 
     impl FakeNiri {
+        /// Sends one event the shell ignores as the "initial state", so
+        /// tests feed the real state themselves.
         pub fn start(path: PathBuf) -> Self {
+            Self::with_initial(
+                path,
+                vec![json!({"OverviewOpenedOrClosed": {"is_open": false}})],
+            )
+        }
+
+        /// Like niri, sends `initial` to every new event stream first.
+        pub fn with_initial(path: PathBuf, initial: Vec<Value>) -> Self {
             let listener = UnixListener::bind(&path).unwrap();
             let (events, mut events_rx) = mpsc::unbounded_channel::<String>();
             let (actions_tx, actions) = mpsc::unbounded_channel();
@@ -282,6 +358,10 @@ pub mod tests {
                             let request: Value = serde_json::from_str(&line).unwrap();
                             write.write_all(b"{\"Ok\":\"Handled\"}\n").await.unwrap();
                             if request == json!("EventStream") {
+                                for event in &initial {
+                                    let line = format!("{event}\n");
+                                    write.write_all(line.as_bytes()).await.unwrap();
+                                }
                                 streams.push(write);
                             } else {
                                 actions_tx.send(request).unwrap();
@@ -401,6 +481,80 @@ pub mod tests {
         assert_eq!(path, fake.path);
     }
 
+    /// A socket that accepts connections and answers every request with
+    /// `reply` lines (None: never answers), then closes or stays silent.
+    fn bad_niri(
+        path: &Path,
+        reply: Option<&'static str>,
+        close: bool,
+    ) -> tokio::task::JoinHandle<()> {
+        let listener = UnixListener::bind(path).unwrap();
+        tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((stream, _)) = listener.accept().await {
+                let (read, mut write) = stream.into_split();
+                let mut lines = BufReader::new(read).lines();
+                let _ = lines.next_line().await;
+                if let Some(reply) = reply {
+                    let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
+                }
+                if !close {
+                    held.push((lines, write));
+                }
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn skips_sockets_that_refuse_or_ignore_the_event_stream() {
+        let handled = r#"{"Ok":"Handled"}"#;
+        for (name, reply, close) in [
+            (
+                "refusing",
+                Some(r#"{"Err":"no event stream for you"}"#),
+                false,
+            ),
+            ("garbage", Some("hello"), false),
+            ("silent", None, false),
+            (
+                "unexpected success",
+                Some(r#"{"Ok":{"Version":"26.04"}}"#),
+                false,
+            ),
+            ("handled, then closed", Some(handled), true),
+            ("handled, then no initial state", Some(handled), false),
+            (
+                "handled, then a malformed event",
+                Some(concat!(
+                    r#"{"Ok":"Handled"}"#,
+                    "\n",
+                    r#"{"WindowClosed":{}}"#
+                )),
+                false,
+            ),
+            (
+                "handled, then junk",
+                Some(concat!(r#"{"Ok":"Handled"}"#, "\nnot json")),
+                false,
+            ),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let bad = dir.path().join("bad.sock");
+            let _bad = bad_niri(&bad, reply, close);
+            let fake = FakeNiri::start(dir.path().join("niri.wayland-1.5.sock"));
+            let d = Discovery {
+                env_socket: Some(bad),
+                runtime_dir: Some(dir.path().into()),
+                wayland_display: None,
+            };
+            let (path, _stream) = tokio::time::timeout(Duration::from_secs(5), d.connect())
+                .await
+                .unwrap_or_else(|_| panic!("{name}: stalled"))
+                .unwrap_or_else(|| panic!("{name}: no socket"));
+            assert_eq!(path, fake.path, "{name}");
+        }
+    }
+
     #[tokio::test]
     async fn replicates_publishes_and_reconnects() {
         let dir = tempfile::tempdir().unwrap();
@@ -463,6 +617,28 @@ pub mod tests {
         until(&mut workspaces, |w| w.connected).await;
         fake.send(two_workspaces());
         until(&mut workspaces, |w| w.workspaces.len() == 2).await;
+    }
+
+    #[tokio::test]
+    async fn the_initial_state_read_during_discovery_is_applied() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("niri.sock");
+        let _fake = FakeNiri::with_initial(path.clone(), vec![two_workspaces()]);
+        let niri = Arc::new(Niri::default());
+        let mut workspaces = niri.subscribe_workspaces();
+        let runner = niri.clone();
+        tokio::spawn(async move { runner.run(discovery(&path)).await });
+        let view = until(&mut workspaces, |w| w.connected).await;
+        assert_eq!(view.workspaces.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn an_initial_event_from_a_newer_niri_is_accepted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("niri.sock");
+        let _fake = FakeNiri::with_initial(path.clone(), vec![json!({"FromNiri27": {"x": 1}})]);
+        let (got, _stream) = discovery(&path).connect().await.expect("accepted");
+        assert_eq!(got, path);
     }
 
     #[tokio::test]

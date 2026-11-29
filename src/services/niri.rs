@@ -43,6 +43,8 @@ pub struct State {
     /// The initial `WindowsChanged` arrived; before it, every window is
     /// "new" and must not count as opened.
     windows_known: bool,
+    /// The initial `WorkspacesChanged` arrived (its focus is no "move").
+    workspaces_known: bool,
 }
 
 impl State {
@@ -52,8 +54,13 @@ impl State {
     pub fn apply(&mut self, event: Event) -> bool {
         match event {
             Event::WorkspacesChanged { workspaces } => {
+                // Niri reports a focus change that comes with a workspace
+                // insert/remove/reindex only here, not as WorkspaceActivated.
+                let before = self.focused_workspace();
                 self.workspaces = workspaces.into_iter().map(|ws| (ws.id, ws)).collect();
-                false
+                let known = std::mem::replace(&mut self.workspaces_known, true);
+                let after = self.focused_workspace();
+                known && after.is_some() && after != before
             }
             Event::WorkspaceUrgencyChanged { id, urgent } => {
                 if let Some(ws) = self.workspaces.get_mut(&id) {
@@ -83,6 +90,10 @@ impl State {
             }
             Event::WindowOpenedOrChanged { window } => {
                 let (id, focused) = (window.id, window.is_focused);
+                // Niri skips WindowFocusChanged when an existing window gains
+                // focus together with another change.
+                let focus_moved =
+                    focused && self.windows_known && self.focused_window() != Some(id);
                 // Also fires for title/app_id changes: only a new id opened.
                 let opened = self.windows.insert(id, window).is_none() && self.windows_known;
                 if focused {
@@ -90,7 +101,7 @@ impl State {
                         win.is_focused = win.id == id;
                     }
                 }
-                opened
+                opened || focus_moved
             }
             Event::WindowClosed { id } => {
                 self.windows.remove(&id);
@@ -112,6 +123,20 @@ impl State {
             }
             _ => false,
         }
+    }
+
+    fn focused_workspace(&self) -> Option<u64> {
+        self.workspaces
+            .values()
+            .find(|ws| ws.is_focused)
+            .map(|ws| ws.id)
+    }
+
+    fn focused_window(&self) -> Option<u64> {
+        self.windows
+            .values()
+            .find(|win| win.is_focused)
+            .map(|win| win.id)
     }
 
     /// The `state.niri.workspaces` topic.
@@ -566,5 +591,50 @@ mod tests {
             .find(|w| w.id == 4)
             .unwrap();
         assert!(ws4.empty);
+    }
+
+    #[test]
+    fn focus_moved_inside_workspaces_changed_dismisses() {
+        let mut s = State::default();
+        let initial = vec![ws(1, 1, "DP-1", true, true), ws(2, 2, "DP-1", false, false)];
+        assert!(
+            !s.apply(workspaces_changed(initial.clone())),
+            "initial snapshot never dismisses"
+        );
+        assert!(
+            !s.apply(workspaces_changed(initial)),
+            "same focus, nothing to dismiss"
+        );
+        // A workspace was inserted and focused in one go (niri sends only
+        // WorkspacesChanged when the set changes).
+        assert!(s.apply(workspaces_changed(vec![
+            ws(1, 1, "DP-1", false, false),
+            ws(3, 2, "DP-1", true, true),
+            ws(2, 3, "DP-1", false, false),
+        ])));
+        // Reindexed without a focus change.
+        assert!(!s.apply(workspaces_changed(vec![
+            ws(3, 1, "DP-1", true, true),
+            ws(1, 2, "DP-1", false, false),
+        ])));
+    }
+
+    #[test]
+    fn existing_window_gaining_focus_with_a_change_dismisses() {
+        let mut s = state();
+        // Focus 12 first.
+        let mut w12 = win(12, 1, Some((1, 1)));
+        w12.is_focused = true;
+        assert!(s.apply(opened_or_changed(w12.clone())), "focus moved to 12");
+        // Title change of the already focused window: no dismiss.
+        w12.title = Some("renamed".into());
+        assert!(!s.apply(opened_or_changed(w12)));
+        // 11 gains focus together with a title change (niri then skips
+        // WindowFocusChanged).
+        let mut w11 = win(11, 1, Some((1, 2)));
+        w11.is_focused = true;
+        w11.title = Some("new".into());
+        assert!(s.apply(opened_or_changed(w11)));
+        assert!(!s.windows[&12].is_focused);
     }
 }

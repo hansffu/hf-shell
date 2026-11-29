@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import qs.services
 import qs.theme
 
@@ -12,6 +13,10 @@ Column {
 
     spacing: 0
 
+    // Delegates ever created (each records its number as `serial`), so
+    // tests can tell an updated pill from a recreated one.
+    property int created: 0
+
     function inspect(): var {
         const pills = [];
         for (let i = 0; i < repeater.count; i++) {
@@ -24,9 +29,11 @@ Column {
                 active: pill.modelData.active,
                 urgent: pill.modelData.urgent,
                 empty: pill.modelData.empty,
+                serial: pill.serial,
                 width: pill.shape.width,
                 height: pill.shape.height,
                 top: Math.round(pill.mapToItem(null, 0, 0).y),
+                bottom: Math.round(pill.mapToItem(null, 0, pill.height).y),
                 color: String(pill.shape.color),
                 x: Math.round(p.x),
                 y: Math.round(p.y)
@@ -38,7 +45,12 @@ Column {
     Repeater {
         id: repeater
 
-        model: Niri.workspacesFor(root.output)
+        // Rows keyed by workspace id: a changed workspace updates its pill
+        // in place (so height/colour animate) instead of recreating it.
+        model: ScriptModel {
+            values: Niri.workspacesFor(root.output)
+            objectProp: "id"
+        }
 
         // Margin box (AGS: 0.25rem around each pill), full bar width.
         Item {
@@ -46,6 +58,7 @@ Column {
 
             required property var modelData
             readonly property alias shape: shape
+            property int serial: 0
 
             width: Theme.barWidth
             height: shape.height + 8
@@ -75,6 +88,8 @@ Column {
                     }
                 }
             }
+
+            Component.onCompleted: serial = ++root.created
 
             MouseArea {
                 id: mouse

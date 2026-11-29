@@ -97,6 +97,15 @@ Depends: Niri IPC service, icon lookup
 ** TODO M2 follow-ups
 - [ ] Manual check on real niri: discovery from a niri session, workspace/app updates while switching/moving windows, auto-close on window open/focus, tooltip popup placement next to the bar (xdg popup on a layer surface), icons with Papirus-Dark
 - [ ] Unknown-output fallbacks (all workspaces / focused output's apps) are untested: Quickshell always names screens in e2e
+- [X] Review fixes (1e5d7de review):
+  - [X] Panels also close when focus moves inside =WorkspacesChanged= (workspace inserted/removed/reindexed) or =WindowOpenedOrChanged= (existing window focused together with another change; niri skips =WindowFocusChanged=)
+  - [X] Discovery validates each candidate within 1 s: =Ok(Handled)= for EventStream and a parseable first event (known, or well-formed from a newer niri; applied); a socket that refuses, answers garbage or another success, closes or stays silent no longer blocks a healthy fallback; runtime-dir scan off the event loop
+  - [X] Pills and app buttons are kept per niri id (=ScriptModel= + =objectProp=), so pill height/colour animate and a title change doesn't recreate buttons (e2e: delegate serials)
+  - [X] No duplicate niri pushes when a topic changes and changes back before the UI session reads it (compare with the last value sent)
+  - [X] Icons: ".desktop" suffix stripped (case-insensitive) for the desktop-entry lookup, raw app id for the theme; an icon that fails to load (e.g. missing absolute path) falls through to the next candidate; absolute paths are percent-encoded per segment (=#=, =%=, spaces)
+  - [X] Apps region is bounded (scrolls) so the workspace pills always fit on short outputs
+- [ ] Workspace stack itself can overflow a very short output (e.g. 5 pills at 150 logical px, even with the apps hidden): decide clip/scroll/shrink
+- [ ] App list scrolling has no visual hint (fade/indicator) and no wheel test; scrolling the active window into view is not done
 
 * TODO M3 Core widgets
 ** TODO Clock popover                                                :preserve:

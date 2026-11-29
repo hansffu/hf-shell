@@ -4,32 +4,39 @@ import QtQuick
 import Quickshell
 
 // App icon lookup for niri windows (AGS DesktopIcons.ts):
-// desktop entry for the app id (exact, lowercased or StartupWMClass via
-// heuristicLookup; NoDisplay entries included) → its icon → the raw app id
-// as an icon name → application-x-executable. Icon names resolve through
-// the theme from QS_ICON_THEME (HF_SHELL_ICON_THEME, set by the backend).
+// desktop entry for the app id (a ".desktop" suffix stripped; exact,
+// lowercased or StartupWMClass via heuristicLookup; NoDisplay entries
+// included) → its icon → the raw app id as an icon name →
+// application-x-executable. Icon names resolve through the theme from
+// QS_ICON_THEME (HF_SHELL_ICON_THEME, set by the backend).
 Singleton {
     id: root
 
     readonly property string fallbackIcon: "application-x-executable"
 
-    // { name, source }: the icon name that resolved and its image URL ("" if
-    // nothing did, not even the fallback).
-    function forApp(appId: string): var {
+    // file:// URL of an absolute path: each segment percent-encoded, so
+    // "#", "%" or spaces in file names don't break the URL.
+    function fileUrl(path: string): string {
+        return "file://" + path.split("/").map(encodeURIComponent).join("/");
+    }
+
+    // [{ name, source }] in preference order: every candidate that resolved
+    // to an image URL. An absolute path is listed unchecked, so the image
+    // moves on to the next candidate when it fails to load.
+    function candidatesFor(appId: string): var {
         // Desktop entries load asynchronously and can change: reading the
         // model makes calling bindings re-evaluate when it does.
         void DesktopEntries.applications.values;
-        const entry = appId ? DesktopEntries.heuristicLookup(appId) : null;
-        const candidates = [entry?.icon ?? "", appId, fallbackIcon];
-        for (const name of candidates) {
-            if (!name)
+        const desktopId = appId.replace(/\.desktop$/i, "");
+        const entry = desktopId ? DesktopEntries.heuristicLookup(desktopId) : null;
+        const found = [];
+        for (const name of [entry?.icon ?? "", appId, fallbackIcon]) {
+            if (!name || found.some(c => c.name === name))
                 continue;
-            if (name.startsWith("/"))
-                return { name: name, source: "file://" + name };
-            const source = Quickshell.iconPath(name, true);
+            const source = name.startsWith("/") ? fileUrl(name) : Quickshell.iconPath(name, true);
             if (source)
-                return { name: name, source: source };
+                found.push({ name: name, source: source });
         }
-        return { name: "", source: "" };
+        return found;
     }
 }

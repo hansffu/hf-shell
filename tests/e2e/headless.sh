@@ -153,6 +153,13 @@ wallpaper=5b4a8a
 use_fixture stylix-onedark
 e2e_start_sway "$snap_size" "$snap_scale" "#$wallpaper"
 e2e_start_fake_niri || true
+# A desktop entry whose absolute icon path has URL-reserved characters (the
+# path is per run, so it can't be a static fixture).
+reserved_icon="$work/icons/hash#icon 100%.svg"
+mkdir -p "$work/icons" "$XDG_DATA_HOME/applications"
+cp "$HF_E2E_FIXTURES/data/icons/hicolor/scalable/apps/hf-test-app.svg" "$reserved_icon"
+printf '[Desktop Entry]\nType=Application\nName=HF Reserved\nExec=true\nIcon=%s\n' "$reserved_icon" \
+  >"$XDG_DATA_HOME/applications/hf-reserved.desktop"
 e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
@@ -177,6 +184,8 @@ check "focused window is marked" ui_field_is '.bars[0].apps | map(select(.focuse
 check "QS_ICON_THEME comes from HF_SHELL_ICON_THEME" ui_field_is .iconTheme HfTest
 check "icons: desktop entry, themed NoDisplay entry, fallback" wait_for 5 ui_field_is '.bars[0].apps | map(.icon) | join(",")' hf-test-app,application-x-executable,hf-themed,hf-test-app
 check "every app icon loaded" wait_for 5 ui_field_is '[.bars[0].apps[].iconLoaded] | all' true
+check "pills report their delegate serial" ui_field_is '[.bars[0].workspaces[].serial | numbers] | length' 3
+ws_serials=$(hf --json ui inspect | jq -r '.bars[0].workspaces | map(.serial) | tojson') || true
 pill() { # workspace-id -> "x y" of its pill on HEADLESS-1
   hf --json ui inspect | jq -r ".bars[0].workspaces[] | select(.id == $1) | \"\\(.x) \\(.y)\""
 }
@@ -217,16 +226,19 @@ wait "$hover_pid" 2>/dev/null || true
 
 # Auto-close: panels close on window opened, window focused and workspace
 # focused, not on title changes, unfocused activation or focus to nothing.
-win_json() { # id workspace title column -> niri window JSON (tiled, row 1)
-  jq -nc --argjson id "$1" --argjson ws "$2" --arg t "$3" --argjson col "$4" '{id: $id, title: $t,
-    app_id: "hf-test-app", pid: null, workspace_id: $ws, is_focused: false, is_floating: false,
+win_json() { # id workspace title column [app-id] -> niri window JSON (tiled, row 1)
+  jq -nc --argjson id "$1" --argjson ws "$2" --arg t "$3" --argjson col "$4" \
+    --arg app "${5:-hf-test-app}" '{id: $id, title: $t, app_id: $app, pid: null, workspace_id: $ws, is_focused: false, is_floating: false,
     is_urgent: false, focus_timestamp: null, layout: {pos_in_scrolling_layout: [$col, 1], tile_size: [1, 1],
     window_size: [1, 1], tile_pos_in_workspace_view: null, window_offset_in_tile: [0, 0]}}'
 }
 hf panel open clock >/dev/null || true
 check "panel open before niri events" wait_for 5 ui_field_is .panel.name clock
+check "app buttons report their delegate serial" ui_field_is '[.bars[0].apps[].serial | numbers] | length' 4
+app_serials=$(hf --json ui inspect | jq -r '.bars[0].apps | map(.serial) | tojson') || true
 niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 101 1 'Renamed' 1)}}"
 check "title change reaches the UI" wait_for 5 ui_field_is '.bars[0].apps[0].tooltip' Renamed
+check "...updating the app buttons in place" ui_field_is '.bars[0].apps | map(.serial) | tojson' "$app_serials"
 niri_event '{"WorkspaceActivated":{"id":12,"focused":false}}'
 check "unfocused activation reaches the UI" wait_for 5 ui_field_is '.niri.active | join(",")' 1,12
 niri_event '{"WindowFocusChanged":{"id":null}}'
@@ -245,6 +257,7 @@ niri_event '{"WorkspaceActivated":{"id":3,"focused":true}}'
 check "focusing a workspace closes the panel" wait_for 5 ui_field_is .panel null
 niri_event '{"WorkspaceActivated":{"id":1,"focused":true}}'
 check "back on workspace 1" wait_for 5 ui_field_is '.bars[0].workspaces | map(select(.active) | .id) | join(",")' 1
+check "activations update the pills in place (so they animate)" ui_field_is '.bars[0].workspaces | map(.serial) | tojson' "$ws_serials"
 niri_event '{"WorkspaceActivated":{"id":11,"focused":false}}'
 check "HEADLESS-2 back on workspace 11" wait_for 5 ui_field_is '.niri.active | join(",")' 1,11
 
@@ -338,6 +351,24 @@ e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
 check "hotplugged output gets a bar" wait_for 10 ui_field_is '.bars | length' 2
 check "second bar shows HEADLESS-2's workspaces" wait_for 5 ui_field_is '.bars[1].workspaces | map(.id) | join(",")' 11,12
 check "second bar shows HEADLESS-2's apps" ui_field_is '.bars[1].apps | map(.id) | join(",")' 201
+# Icon edge cases (desktop lookup without a ".desktop" suffix, theme lookup
+# by the raw app id, an absolute icon path that doesn't load) and enough
+# windows to overflow the short output.
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 202 11 'Suffixed' 2 HF-Test-App.Desktop)}}"
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 203 11 'Raw id' 3 hf-raw-id)}}"
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 204 11 'Broken path' 4 hf-broken)}}"
+niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json 215 11 'Reserved chars' 15 hf-reserved)}}"
+for id in $(seq 205 214); do
+  niri_event "{\"WindowOpenedOrChanged\":{\"window\":$(win_json "$id" 11 "Filler $id" $((id - 200)))}}"
+done
+check "many windows on the short output are all listed" wait_for 5 ui_field_is '.bars[1].apps | length' 15
+check "icons: .desktop suffix, raw app id, broken absolute path" wait_for 5 ui_field_is '[.bars[1].apps[] | select(.id >= 202 and .id <= 204) | .icon] | join(",")' hf-test-app,hf-raw-id,application-x-executable
+check "...all loaded" wait_for 5 ui_field_is '[.bars[1].apps[] | select(.id >= 202 and .id <= 204) | .iconLoaded] | all' true
+check "absolute icon path with # and % loads" wait_for 5 ui_field_is '.bars[1].apps[] | select(.id == 215) | "\(.iconLoaded) \(.icon)"' "true $reserved_icon"
+check "apps scroll when they don't fit" ui_field_is '.bars[1].appsRegion.scrollable' true
+check "...ending above the workspaces" ui_field_is '(.bars[1].appsRegion.bottom // 1e9) <= ([.bars[1].workspaces[].top] | min)' true
+check "the last pill stays on screen" ui_field_is '([.bars[1].workspaces[].bottom // 1e9] | max) <= (.bars[1].height // 0)' true
+snap_output=HEADLESS-2 snapshot 07b-short-output-many-apps "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 64 * s, 300 }')"
 check "primary stays on the first output" ui_field_is .primaryOutput HEADLESS-1
 write_config 305020 ff8800 1.0 '[outputs]
 primary = ["HEADLESS-2"]'

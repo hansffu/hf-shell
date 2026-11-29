@@ -1,17 +1,37 @@
 import QtQuick
+import Quickshell
 import Quickshell.Widgets
 import qs.services
 import qs.theme
 
 // Windows of this output's active niri workspace, in layout order (column,
 // row; floating last; computed by the backend). 18px app icons; click
-// focuses the window; tooltip shows the title (else the app id).
-Column {
+// focuses the window; tooltip shows the title (else the app id). At most
+// `maxHeight` tall; scrolls when the apps don't fit.
+Flickable {
     id: root
 
     required property string output
+    property real maxHeight: Infinity
+    readonly property bool scrollable: contentHeight > height
+    // Delegates ever created (each records its number as `serial`).
+    property int created: 0
 
-    spacing: 0
+    implicitWidth: column.implicitWidth
+    width: implicitWidth
+    height: Math.min(column.implicitHeight, Math.max(0, maxHeight))
+    contentWidth: width
+    contentHeight: column.implicitHeight
+    clip: true
+    interactive: scrollable
+    boundsBehavior: Flickable.StopAtBounds
+
+    function region(): var {
+        return {
+            bottom: Math.round(mapToItem(null, 0, height).y),
+            scrollable: scrollable
+        };
+    }
 
     function inspect(): var {
         const apps = [];
@@ -24,6 +44,7 @@ Column {
                 id: app.modelData.id,
                 appId: app.modelData.app_id,
                 focused: app.modelData.focused,
+                serial: app.serial,
                 icon: app.icon.name,
                 iconLoaded: app.iconStatus === Image.Ready,
                 tooltip: app.tooltipText,
@@ -36,36 +57,70 @@ Column {
         return apps;
     }
 
-    Repeater {
-        id: repeater
+    Column {
+        id: column
 
-        model: Niri.appsFor(root.output)
+        spacing: 0
 
-        BarButton {
-            id: app
+        Repeater {
+            id: repeater
 
-            required property var modelData
-            readonly property var icon: Icons.forApp(modelData.app_id)
-            readonly property int iconStatus: image.status
-            readonly property string tooltipText: modelData.title || modelData.app_id
-
-            // AGS: focused app gets the hover tint, no border.
-            border.width: 0
-            color: modelData.focused || hovered ? Theme.surfaceHover : "transparent"
-            onClicked: Niri.focusWindow(modelData.id)
-
-            IconImage {
-                id: image
-
-                implicitSize: 18
-                source: app.icon.source
-                asynchronous: true
+            // Rows keyed by window id: a title change updates the button
+            // in place instead of recreating it.
+            model: ScriptModel {
+                values: Niri.appsFor(root.output)
+                objectProp: "id"
             }
 
-            BarTooltip {
-                target: app
-                text: app.tooltipText
-                shown: app.hovered
+            BarButton {
+                id: app
+
+                required property var modelData
+                property int serial: 0
+                readonly property var iconCandidates: Icons.candidatesFor(modelData.app_id)
+                property int iconIndex: 0
+                readonly property var icon: iconCandidates[Math.min(iconIndex, iconCandidates.length - 1)] ?? {
+                    name: "",
+                    source: ""
+                }
+                readonly property int iconStatus: image.status
+                readonly property string tooltipText: modelData.title || modelData.app_id
+                property string candidatesKey: ""
+
+                // AGS: focused app gets the hover tint, no border.
+                border.width: 0
+                color: modelData.focused || hovered ? Theme.surfaceHover : "transparent"
+                onClicked: Niri.focusWindow(modelData.id)
+                Component.onCompleted: serial = ++root.created
+                // Start over only when the candidates really changed (not on
+                // every modelData update, e.g. a title change).
+                onIconCandidatesChanged: {
+                    const key = JSON.stringify(iconCandidates);
+                    if (key !== candidatesKey) {
+                        candidatesKey = key;
+                        iconIndex = 0;
+                    }
+                }
+
+                IconImage {
+                    id: image
+
+                    implicitSize: 18
+                    source: app.icon.source
+                    asynchronous: true
+                    // E.g. a desktop entry's absolute icon path that doesn't
+                    // exist: try the next candidate.
+                    onStatusChanged: {
+                        if (status === Image.Error && app.iconIndex < app.iconCandidates.length - 1)
+                            app.iconIndex++;
+                    }
+                }
+
+                BarTooltip {
+                    target: app
+                    text: app.tooltipText
+                    shown: app.hovered
+                }
             }
         }
     }

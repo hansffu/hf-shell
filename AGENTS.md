@@ -163,7 +163,8 @@ Use the lowest layer that can express the behaviour:
   (`XDG_DATA_DIRS`), with `HF_SHELL_ICON_THEME=HfTest`.
 - Hover: `hover X Y SECONDS` (background; sets `hover_pid`) for tooltips.
 - Multi-monitor: `e2e_add_output` / `e2e_remove_output` hotplug HEADLESS-2
-  (`swaymsg`); snapshots capture HEADLESS-1.
+  (`swaymsg`); snapshots capture HEADLESS-1 (`snap_output=HEADLESS-2 snapshot …`
+  for the other one, with an explicit crop).
 - Use `wait_for`, never bare `sleep`. One shell session per run; keep the
   whole run under ~30 s.
 - Definition of done: `cargo test`, `cargo clippy --all-targets`,
@@ -245,3 +246,20 @@ nix build                   # packaged build, runs tests; flake only sees git-tr
 - When killing processes in scripts, match precisely (e.g.
   `pgrep -f '^/nix/store/[^ ]*quickshell'` or `pgrep -P <backend pid>`) —
   loose `pkill -f` patterns can match your own shell.
+
+## Milestone workflow (developer + reviewer)
+
+Each milestone gets a fresh **developer** and a fresh **reviewer** agent. The
+orchestrator only hands over the task and relays clarifications between
+milestones; the developer works directly with the user and the reviewer.
+
+- The developer plans and sends the plan to the reviewer before implementing,
+  then asks for a code review when the milestone is done (tests green).
+- Reviews are **interrogation reviews**: the reviewer first sends the
+  developer its questions about anything unclear or odd, **batched in one
+  message** where possible. The developer answers; it does not change code
+  because of a question. Only the reviewer's final review (BLOCKER /
+  SHOULD-FIX / NIT, with file:line and a failure scenario) drives fixes.
+- At most **3 review rounds**; after that, involve the user.
+- Keep reviews in scope: no new features or refactors from review rounds.
+  Good ideas outside the milestone go to `TODO.org`, not into the work.

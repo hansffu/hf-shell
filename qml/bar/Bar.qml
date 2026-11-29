@@ -34,45 +34,37 @@ PanelWindow {
     WlrLayershell.layer: WlrLayer.Top
     WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
-    Column {
-        id: topColumn
+    Clock {
+        id: clockButton
 
-        anchors {
-            top: parent.top
-            left: parent.left
-            right: parent.right
-            topMargin: 4
-        }
-        spacing: 4
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: 4
+        output: bar.modelData?.name ?? ""
+    }
 
-        Clock {
-            id: clockButton
+    // Bounded so the workspaces always fit below it; scrolls when needed.
+    WorkspaceApps {
+        id: workspaceApps
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            output: bar.modelData?.name ?? ""
-        }
-
-        WorkspaceApps {
-            id: workspaceApps
-
-            anchors.horizontalCenter: parent.horizontalCenter
-            topPadding: 4 // AGS: 0.5rem margin, less the column spacing
-            output: bar.modelData?.name ?? ""
-        }
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
+        maxHeight: bar.height - y - 4 - workspaces.height
+        output: bar.modelData?.name ?? ""
     }
 
     // Centred, like the AGS centre box, but pushed down rather than
-    // overlapping the top widgets on short outputs.
+    // overlapping the apps on short outputs.
     Workspaces {
         id: workspaces
 
         anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(topColumn.y + topColumn.height + 4, (bar.height - height) / 2)
+        y: Math.max(workspaceApps.y + workspaceApps.height + 4, (bar.height - height) / 2)
         output: bar.modelData?.name ?? ""
     }
 
     // For `ui inspect`.
     Component.onCompleted: UiState.barWidgets[modelData.name] = {
+        bar: bar,
         workspaces: workspaces,
         apps: workspaceApps
     }

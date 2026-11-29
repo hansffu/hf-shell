@@ -152,9 +152,9 @@ snap_size=1280x720
 snap_scale=1
 snap_zoom=3
 
-snapshot() { # name [crop-geometry in physical pixels]
+snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
   [ -n "$snap_dir" ] || return 0
-  local name=$1 crop=${2:-}
+  local name=$1 crop=${2:-} output=${snap_output:-HEADLESS-1}
   mkdir -p "$snap_dir"
   if [ -z "$crop" ]; then
     crop=$(awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }')
@@ -163,7 +163,7 @@ snapshot() { # name [crop-geometry in physical pixels]
   # animations take longer): wait until the output is unchanged for 200 ms.
   local prev="" cur end=$((SECONDS + 5))
   while :; do
-    cur=$(grim -o HEADLESS-1 - | md5sum)
+    cur=$(grim -o "$output" - | md5sum)
     [ "$cur" = "$prev" ] && break
     if [ "$SECONDS" -ge "$end" ]; then
       echo "snapshot $name: screen did not settle within 5 s" >&2
@@ -172,7 +172,7 @@ snapshot() { # name [crop-geometry in physical pixels]
     prev=$cur
     sleep 0.2
   done
-  grim -o HEADLESS-1 "$snap_dir/$name.png"
+  grim -o "$output" "$snap_dir/$name.png"
   magick "$snap_dir/$name.png" -crop "$crop" +repage -filter point \
     -resize "$((snap_zoom * 100))%" "$snap_dir/$name-detail.png"
 }

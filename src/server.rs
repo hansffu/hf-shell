@@ -211,13 +211,17 @@ async fn ui_session(
     let mut niri_workspaces = shared.niri.subscribe_workspaces();
     let mut niri_apps = shared.niri.subscribe_apps();
     let mut niri_dismiss = shared.niri.subscribe_dismiss();
+    // Last value sent per niri topic: a watch can change and change back
+    // before this session reads it, which must not push a duplicate.
+    let mut sent_workspaces = niri_workspaces.borrow_and_update().clone();
+    let mut sent_apps = niri_apps.borrow_and_update().clone();
     send(Message::notification(
         method::STATE_NIRI_WORKSPACES,
-        json!(*niri_workspaces.borrow_and_update()),
+        json!(sent_workspaces),
     ));
     send(Message::notification(
         method::STATE_NIRI_APPS,
-        json!(*niri_apps.borrow_and_update()),
+        json!(sent_apps),
     ));
     let mut sent = config;
     let mut push_primary = |config: &Config, screens: &[String]| {
@@ -258,12 +262,18 @@ async fn ui_session(
                 sent = config;
             },
             Ok(()) = niri_workspaces.changed() => {
-                let view = json!(*niri_workspaces.borrow_and_update());
-                send(Message::notification(method::STATE_NIRI_WORKSPACES, view));
+                let view = niri_workspaces.borrow_and_update().clone();
+                if view != sent_workspaces {
+                    send(Message::notification(method::STATE_NIRI_WORKSPACES, json!(view)));
+                    sent_workspaces = view;
+                }
             },
             Ok(()) = niri_apps.changed() => {
-                let view = json!(*niri_apps.borrow_and_update());
-                send(Message::notification(method::STATE_NIRI_APPS, view));
+                let view = niri_apps.borrow_and_update().clone();
+                if view != sent_apps {
+                    send(Message::notification(method::STATE_NIRI_APPS, json!(view)));
+                    sent_apps = view;
+                }
             },
             dismiss = niri_dismiss.recv() => match dismiss {
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -744,6 +754,21 @@ mod tests {
         fake.send(json!({"WindowOpenedOrChanged": {"window": renamed}}));
         let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
         assert_eq!(apps["outputs"]["DP-1"][0]["title"], "renamed");
+        expect_no_push(&mut ui, &h.socket).await;
+
+        // A change and its revert in one batch (urgent on, off) leave the
+        // workspaces where the UI already has them: no duplicate push.
+        let urgent = |on: bool| json!({"WorkspaceUrgencyChanged": {"id": 2, "urgent": on}});
+        // An apps change after it on the same stream proves the batch was
+        // consumed: it must be the next push.
+        let mut marker = niri_tests::window(7, 1, true);
+        marker["title"] = json!("after the batch");
+        let marker = json!({"WindowOpenedOrChanged": {"window": marker}});
+        fake.events
+            .send(format!("{}\n{}\n{marker}", urgent(true), urgent(false)))
+            .unwrap();
+        let apps = expect_push(&mut ui, method::STATE_NIRI_APPS).await;
+        assert_eq!(apps["outputs"]["DP-1"][0]["title"], "after the batch");
         expect_no_push(&mut ui, &h.socket).await;
 
         // A window opening on workspace 2: workspace 2 is no longer empty

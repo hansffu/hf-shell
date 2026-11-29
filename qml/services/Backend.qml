@@ -75,7 +75,9 @@ Singleton {
                 visible: UiState.barVisible(screen.name),
                 width: Theme.barWidth,
                 workspaces: UiState.barWidgets[screen.name]?.workspaces?.inspect() ?? [],
-                apps: UiState.barWidgets[screen.name]?.apps?.inspect() ?? []
+                apps: UiState.barWidgets[screen.name]?.apps?.inspect() ?? [],
+                appsRegion: UiState.barWidgets[screen.name]?.apps?.region() ?? null,
+                height: UiState.barWidgets[screen.name]?.bar?.height ?? null
             })),
             theme: {
                 bg: String(Theme.bg),
