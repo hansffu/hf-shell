@@ -68,7 +68,14 @@ Singleton {
             panelWindow: PanelState.window ? {
                 height: PanelState.window.implicitHeight,
                 screenHeight: PanelState.window.screenHeight,
-                scrollable: PanelState.window.scrollable
+                scrollable: PanelState.window.scrollable,
+                edge: PanelState.window.edge,
+                settled: PanelState.window.settled,
+                blurParts: PanelState.window.blurParts,
+                tail: PanelState.window.tail,
+                contentTop: PanelState.window.contentTop,
+                contentHeight: PanelState.window.contentHeight,
+                contentWidth: PanelState.window.contentWidth
             } : null,
             bars: Quickshell.screens.map(screen => ({
                 output: screen.name,

@@ -10,8 +10,11 @@ import Quickshell
 Singleton {
     id: root
 
+    // E2E-only fixture panel "kit" (tests/e2e/fixtures/qml/KitPanel.qml),
+    // registered only when HF_SHELL_E2E_KIT_PANEL names its content file.
+    readonly property string kitFixture: Quickshell.env("HF_SHELL_E2E_KIT_PANEL") ?? ""
     // Panels that exist; PanelHost maps each name to its content component.
-    readonly property var names: ["clock"]
+    readonly property var names: kitFixture ? ["clock", "kit"] : ["clock"]
 
     property var current: null
     property int lastGen: 0

@@ -97,13 +97,21 @@ make layout decisions.
   or `Variants` keyed by an opening (see below).
 - Bar buttons use `bar/BarButton.qml` (hover/active styling, Theme metrics).
 - Panels (`panels/`): `PanelState` (singleton) holds the one open panel
-  `{name, output, gen}`; `PanelHost` (one per bar) creates its windows. A
-  panel is its **own layer surface** (Overlay, `keyboardFocus: Exclusive`,
-  namespace `hf-shell-bar`), not a `PopupWindow`: a grabbing xdg popup needs
-  an input serial, so it can't open from the CLI/keybindings. Outside clicks
-  hit a transparent `hf-shell-scrim` surface on every output (the bar strip
-  stays clickable). Windows are created per opening (`gen`), so content state
-  resets on every open and an old window can only `dismiss(gen)` its own
+  `{name, output, gen}`; `PanelHost` (one per bar) draws it **inside the
+  bar's own layer surface**: niri computes blur/xray per surface, so a
+  separate panel surface got a different backdrop than the bar (a hard edge
+  on real niri). The bar widens while a panel is open (exclusive zone stays
+  the strip), takes `keyboardFocus: Exclusive`, and sets its input mask and
+  `BackgroundEffect.blurRegion` (ext-background-effect) to the strip plus the
+  panel's shape. Not a `PopupWindow`: a grabbing xdg popup needs an input
+  serial, so it can't open from the CLI/keybindings. Outside clicks hit a
+  transparent `hf-shell-scrim` surface on every output (the bar strip stays
+  clickable; a hole where the panel takes input). Shape: square on the bar
+  side, `Theme.panelRadius` outer corners, concave `Theme.panelTail` tails
+  into the bar or the screen edge it touches; centred on its bar button.
+  The e2e-only `kit` panel (`HF_SHELL_E2E_KIT_PANEL`) exercises the framework
+  without a real consumer. Panels are created per opening (`gen`), so content
+  state resets on every open and an old one can only `dismiss(gen)` its own
   opening. New panel: content component using `Panel`/`PanelSection` chrome,
   its name in `PanelState.names`, a component in `PanelHost.components`, the
   trigger button in the bar's `PanelHost.buttons`; optional `inspect()` on the

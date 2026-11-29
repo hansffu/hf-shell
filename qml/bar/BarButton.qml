@@ -2,8 +2,9 @@ import QtQuick
 import qs.theme
 
 // A square-ish button on the bar. Hover: raised tint + border. Active (its
-// panel is open): raised background, primary border; children can bind
-// their colour to `foreground`.
+// panel is open): no box, since the panel itself grows out of the bar next
+// to it; the foreground turns primary and a marker sits on the screen edge.
+// Children can bind their colour to `foreground`.
 Rectangle {
     id: button
 
@@ -17,9 +18,20 @@ Rectangle {
     implicitWidth: Theme.barWidth
     implicitHeight: Math.max(Theme.buttonHeight, holder.childrenRect.height + 8)
     radius: Theme.radius
-    color: active ? Theme.surfaceRaised : hovered ? Theme.surfaceHover : "transparent"
-    border.width: active || hovered ? 1 : 0
-    border.color: active ? Theme.primary : Theme.border
+    color: hovered && !active ? Theme.surfaceHover : "transparent"
+    border.width: hovered && !active ? 1 : 0
+    border.color: Theme.border
+
+    // Active marker on the screen edge (the bar's outer side).
+    Rectangle {
+        visible: button.active
+        x: 0
+        anchors.verticalCenter: parent.verticalCenter
+        width: 3
+        height: Math.round(button.height * 0.75)
+        radius: 1.5
+        color: Theme.primary
+    }
 
     Item {
         id: holder

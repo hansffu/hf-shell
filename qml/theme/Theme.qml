@@ -50,6 +50,10 @@ Singleton {
     readonly property int buttonHeight: 28
     readonly property int radius: 4
     readonly property int fontSize: 12
+    // Panels (PanelHost): outer corner radius, and the size of the concave
+    // "tails" that join a panel to the bar and to the screen edge.
+    readonly property int panelRadius: 16
+    readonly property int panelTail: 28
 
     function apply(theme: var): void {
         const c = theme.colors;

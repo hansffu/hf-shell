@@ -72,6 +72,9 @@ e2e_setup_env() {
   export XDG_DATA_HOME=$work/home/.local/share
   export XDG_DATA_DIRS=$HF_E2E_FIXTURES/data
   export HF_SHELL_ICON_THEME=HfTest
+  # Test-only panel "kit" (PanelHost): exercises the panel framework and
+  # shared controls without a real consumer. Unset outside e2e.
+  export HF_SHELL_E2E_KIT_PANEL=$HF_E2E_FIXTURES/qml/KitPanel.qml
 
   config=$XDG_CONFIG_HOME/hf-shell/config.toml
   # shellcheck disable=SC2034 # not every tool uses it

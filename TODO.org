@@ -108,6 +108,18 @@ Depends: Niri IPC service, icon lookup
 - [ ] App list scrolling has no visual hint (fade/indicator) and no wheel test; scrolling the active window into view is not done
 
 * TODO M3 Core widgets
+** WIP Panel kit (shared panel shape and controls)                       :new:
+Design agreed with the user on a canvas (variants E "corner" + B2 "drawer").
+- [X] Panel shape: one surface with the bar (same colour/opacity, flush, square on the bar side), 16 px outer corners (=Theme.panelRadius=), 28 px concave tails (=Theme.panelTail=) into the bar and, where the panel touches the top/bottom screen edge, into that edge right of the panel. One =QtQuick.Shapes= path in PanelHost; window grows by the tails; input mask = the panel rect
+- [X] Placement: centred on its bar button (on the screen without one), clamped, snapped to an edge when a tail wouldn't fit; =ui inspect= reports =edge= (top/bottom/both/none), content geometry, =settled=
+- [X] Active bar button: no box/border; primary foreground + 3 px marker on the screen edge
+- [X] E2E-only =kit= panel (=HF_SHELL_E2E_KIT_PANEL=, =tests/e2e/fixtures/qml/KitPanel.qml=): buttonless, so it covers the middle placement
+- [ ] Bottom-edge placement in e2e: needs the first bottom-group bar button (S1)
+- [X] Blur with the panel's exact shape: =BackgroundEffect.blurRegion= (ext-background-effect-v1, niri ≥ 26.04) = panel rect (rounded outer corners) + each drawn tail (square minus its circle). Real niri showed the =hf-shell-bar= layer-rule blur covering the whole window rectangle, tails included
+- [X] Panel drawn inside the bar's surface (one surface, one blur/xray): two surfaces got separate backdrops on real niri (bar: wallpaper, panel: the window behind it). Bar widens while open; exclusive zone = strip; keyboard Exclusive only while open; mask/blur = strip + panel shape; scrim has a hole for the panel. The bar now always requests blur via the protocol (a niri rule can still disable it)
+- [X] E2E: no QML ReferenceError/TypeError in the UI log (caught a broken blur Region that layout checks missed)
+- [ ] Manual check on real niri (26.04): the transparent parts of the tails are clear of blur, bar/panel blur meets cleanly, and the blur follows the slide-in (region shifted by the frame's x, clipped to the surface). niri 26.04 uses a nonempty client region as the shape even when the layer rule enables blur, so the =hf-shell-bar= namespace stays (reviewer traced =background_effect.rs=)
+- [ ] Controls: Select (dropdown), Switch, Slider, ToggleButton, ListRow/ScrollList, EmptyState, SymbolicIcon, header subtitle — each with its named M3 consumer
 ** TODO Clock popover                                                :preserve:
 Depends: M1 panel framework
 - [X] Click opens a calendar panel (AGS: plain =Gtk.Calendar=); done in M1 as the panel framework's first consumer (month navigation, today highlighted)

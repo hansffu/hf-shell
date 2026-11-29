@@ -110,7 +110,7 @@ background_opacity = 0.8
 
 Colours are 6 or 8 hex digits (`RRGGBB` or `RRGGBBAA`); the `#` is optional. If any colour is invalid the whole theme falls back to the defaults and a warning is logged.
 
-`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. Niri can blur these surfaces with a layer rule matching `^hf-shell-bar$`; panels are layer surfaces with the same namespace, so the same rule applies to them. While a panel is open, a transparent full-screen surface with namespace `hf-shell-scrim` catches outside clicks; don't blur it.
+`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. The bar asks the compositor to blur behind it (ext-background-effect, niri ≥ 26.04); panels are drawn inside the bar's surface, and the requested blur follows their exact shape (curved joins included), so bar and panel always share one blur. Configure it with a niri layer rule matching `^hf-shell-bar$`: `background-effect { blur false }` turns it off, `xray`, `noise` and `saturation` apply to bar and panels alike. While a panel is open, a transparent full-screen surface with namespace `hf-shell-scrim` catches outside clicks; don't blur it.
 
 For Stylix/Home Manager, generate the color roles from `config.lib.stylix.colors` and set the opacity in the same file.
 

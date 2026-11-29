@@ -19,47 +19,122 @@ PanelWindow {
         bottom: true
         left: true
     }
-    implicitWidth: Theme.barWidth
-    exclusionMode: ExclusionMode.Auto
-    focusable: false
-    color: Theme.panelBg
+    // The bar strip plus, while one is open on this output, its panel
+    // (drawn in this same surface, see PanelHost). The exclusive zone stays
+    // the strip.
+    implicitWidth: Theme.barWidth + panelHost.panelWidth
+    exclusionMode: ExclusionMode.Normal
+    exclusiveZone: Theme.barWidth
+    focusable: panelHost.panel !== null
+    color: "transparent"
     // The surface format is fixed when the window is created, which happens
     // before the backend's theme (and background_opacity) arrives. Always ask
     // for an alpha channel so later opacity changes can take effect.
     surfaceFormat.opaque: false
+    // Input: the strip and the panel's content (not its tails).
+    mask: Region {
+        item: strip
+
+        RectRegion {
+            rect: panelHost.panel?.inputRect ?? null
+        }
+    }
+    // Background blur (ext-background-effect, e.g. niri >= 26.04): the strip
+    // and the panel's exact shape, so one effect covers both. A niri layer
+    // rule can still disable it (`blur false`) or add xray.
+    BackgroundEffect.blurRegion: Region {
+        id: blur
+
+        readonly property var parts: panelHost.panel?.blurParts ?? null
+
+        RectRegion {
+            rect: blur.parts?.tails[0].square ?? null
+        }
+        RectRegion {
+            rect: blur.parts?.tails[0].circle ?? null
+            shape: RegionShape.Ellipse
+            intersection: Intersection.Subtract
+        }
+        RectRegion {
+            rect: blur.parts?.tails[1].square ?? null
+        }
+        RectRegion {
+            rect: blur.parts?.tails[1].circle ?? null
+            shape: RegionShape.Ellipse
+            intersection: Intersection.Subtract
+        }
+        RectRegion {
+            rect: blur.parts?.tails[2].square ?? null
+        }
+        RectRegion {
+            rect: blur.parts?.tails[2].circle ?? null
+            shape: RegionShape.Ellipse
+            intersection: Intersection.Subtract
+        }
+        RectRegion {
+            rect: blur.parts?.tails[3].square ?? null
+        }
+        RectRegion {
+            rect: blur.parts?.tails[3].circle ?? null
+            shape: RegionShape.Ellipse
+            intersection: Intersection.Subtract
+        }
+        // After the circles, so none of them can cut into these.
+        Region {
+            item: strip
+        }
+        RectRegion {
+            rect: blur.parts?.panel ?? null
+            topLeftRadius: 0
+            bottomLeftRadius: 0
+            topRightRadius: panelHost.panel?.atTop ? 0 : Theme.panelRadius
+            bottomRightRadius: panelHost.panel?.atBottom ? 0 : Theme.panelRadius
+        }
+        // Mid-slide, the panel parts overlap the strip (blurred anyway) and
+        // the compositor clips anything left of the surface.
+    }
 
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
     WlrLayershell.namespace: "hf-shell-bar"
     WlrLayershell.layer: WlrLayer.Top
-    WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+    // Keyboard only while a panel is open here (Escape closes it).
+    WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    Clock {
-        id: clockButton
+    Rectangle {
+        id: strip
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: 4
-        output: bar.modelData?.name ?? ""
-    }
+        width: Theme.barWidth
+        height: bar.height
+        color: Theme.panelBg
 
-    // Bounded so the workspaces always fit below it; scrolls when needed.
-    WorkspaceApps {
-        id: workspaceApps
+        Clock {
+            id: clockButton
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
-        maxHeight: bar.height - y - 4 - workspaces.height
-        output: bar.modelData?.name ?? ""
-    }
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: 4
+            output: bar.modelData?.name ?? ""
+        }
 
-    // Centred, like the AGS centre box, but pushed down rather than
-    // overlapping the apps on short outputs.
-    Workspaces {
-        id: workspaces
+        // Bounded so the workspaces always fit below it; scrolls when needed.
+        WorkspaceApps {
+            id: workspaceApps
 
-        anchors.horizontalCenter: parent.horizontalCenter
-        y: Math.max(workspaceApps.y + workspaceApps.height + 4, (bar.height - height) / 2)
-        output: bar.modelData?.name ?? ""
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
+            maxHeight: bar.height - y - 4 - workspaces.height
+            output: bar.modelData?.name ?? ""
+        }
+
+        // Centred, like the AGS centre box, but pushed down rather than
+        // overlapping the apps on short outputs.
+        Workspaces {
+            id: workspaces
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.max(workspaceApps.y + workspaceApps.height + 4, (bar.height - height) / 2)
+            output: bar.modelData?.name ?? ""
+        }
     }
 
     // For `ui inspect`.
@@ -74,6 +149,10 @@ PanelWindow {
     }
 
     PanelHost {
+        id: panelHost
+
+        x: Theme.barWidth
+        height: bar.height
         screen: bar.modelData
         buttons: ({
                 clock: clockButton

@@ -305,8 +305,53 @@ check "status shows the primary output" sh -c "'$bin' status | grep -q 'primary 
 hf panel open clock >/dev/null || true
 check "panel open: clock panel opens on the primary output" wait_for 5 ui_field_is '.panel.name + "@" + .panel.output' clock@HEADLESS-1
 check "panel is drawn right of the bar" wait_for 5 pixel_is $panel_x $panel_y 305020
+# Fixed-coordinate probes only once the slide-in has finished.
+check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
 check "calendar shows the current month" ui_field_is .panelContent.month "$this_month"
+# Shape (PanelHost): the panel is one surface with the bar. Concave "tails"
+# join it to the bar and, where it touches one, to the screen edge; outer
+# corners are rounded, the bar side is square.
+pw() { hf --json ui inspect | jq -r ".panelWindow.$1 // 0"; } # 0 when missing
+bx=$(hf --json ui inspect | jq -r '.bars[0].width') || true
+check "clock panel sits at the top screen edge" ui_field_is .panelWindow.edge top
+cw=$(pw contentWidth) || true
+pb=$(($(pw contentTop) + $(pw contentHeight))) || true
+tail=$(pw tail) || true
+check "top-right tail joins the top screen edge" pixel_is $((bx + cw + 2)) 2 305020
+check "...curving away from it" pixel_is $((bx + cw + 2)) $((tail - 2)) "$wallpaper"
+check "bottom-left tail joins the bar" pixel_is $((bx + 2)) $((pb + 2)) 305020
+check "...curving away from it" pixel_is $((bx + tail - 2)) $((pb + 2)) "$wallpaper"
+check "outer corner is rounded" pixel_is $((bx + cw - 2)) $((pb - 2)) "$wallpaper"
+check "the bar side of the panel is square" pixel_is "$bx" $((pb - 1)) 305020
+# Blur (ext-background-effect; sway lacks it, so only the requested shape is
+# checked): the panel rect plus exactly the tails that are drawn.
+check "blur region: panel rect + bottom-bar and top-edge tails" ui_field_is '[.panelWindow.blurParts.tails | to_entries[] | select(.value.square.width > 0) | .key] | join(",")' 1,2
+check "...the panel rect is the content" ui_field_is '.panelWindow.blurParts.panel | "\(.y) \(.width) \(.height)"' "$(pw contentTop) $cw $(pw contentHeight)"
+check "active bar button: edge marker in the primary colour" pixel_is 1 $clock_button_y ff8800
+check "...and no box behind it" pixel_is 30 6 305020
 snapshot 06-clock-panel-open "$panel_crop"
+write_config 305020 ff8800 0.7
+seam_is_seamless() { # y: one row across the seam, every physical pixel the same blend
+  local strip colours colour
+  strip=$work/seam.png
+  # 3 logical px each side, captured in one frame at the output's scale, so
+  # no physical column (a gap or a double blend) can be skipped.
+  grim -g "$((bx - 3)),$1 6x1" "$strip" || return 1
+  colours=$(magick "$strip" -format '%k' info:)
+  colour=$(magick "$strip" -format '%[hex:p{0,0}]' info: | cut -c1-6)
+  echo "seam strip: $colours colour(s), $colour; $(magick "$strip" -format '%w' info:) px wide"
+  [ "$colours" -eq 1 ] && [ "${colour^^}" != 305020 ] && [ "${colour^^}" != "${wallpaper^^}" ]
+}
+check "translucent: bar and panel blend as one surface" wait_for 5 seam_is_seamless $((pb - 30))
+snapshot 06b-clock-panel-translucent "$panel_crop"
+write_config 305020 ff8800
+check "opaque again" wait_for 5 bar_pixel_is 305020
+click $((bx + 2)) $((pb + 4)) || true
+check "a click on a tail goes through to the desktop (closes the panel)" wait_for 5 ui_field_is .panel null
+hf panel open clock >/dev/null || true
+check "clock panel reopens" wait_for 5 ui_field_is .panel.name clock
+# Targets move while the panel slides in; wait until it rests at the bar.
+check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
 
 click_target nextMonth || true
 check "click on next month advances the calendar" wait_for 5 ui_field_is .panelContent.month "$next_month"
@@ -315,6 +360,28 @@ snapshot 07-calendar-next-month "$panel_crop"
 key Escape || true
 check "Escape closes the panel" wait_for 5 ui_field_is .panel null
 check "closed panel is gone from the screen" wait_for 5 pixel_is $panel_x $panel_y "$wallpaper"
+
+# A panel without a bar button (the e2e kit fixture) centres on the screen:
+# away from the edges it has tails into the bar above and below.
+hf panel open kit >/dev/null || true
+check "kit fixture panel opens (HF_SHELL_E2E_KIT_PANEL)" wait_for 5 ui_field_is .panel.name kit
+check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
+check "...centred, touching no screen edge" ui_field_is .panelWindow.edge none
+kt=$(pw contentTop) || true
+kb=$((kt + $(pw contentHeight))) || true
+kw=$(pw contentWidth) || true
+check "...vertically centred" ui_field_is "($kt + $kb) / 2 | floor | . - ($logical_height / 2 | floor) | fabs <= 1" true
+check "top tail joins the bar" wait_for 5 pixel_is $((bx + 2)) $((kt - 2)) 305020 # after the slide-in
+check "...curving away from it" pixel_is $((bx + tail - 2)) $((kt - 2)) "$wallpaper"
+check "bottom tail joins the bar" pixel_is $((bx + 2)) $((kb + 2)) 305020
+check "...curving away from it" pixel_is $((bx + tail - 2)) $((kb + 2)) "$wallpaper"
+check "top outer corner is rounded" pixel_is $((bx + kw - 2)) $((kt + 2)) "$wallpaper"
+check "bottom outer corner is rounded" pixel_is $((bx + kw - 2)) $((kb - 2)) "$wallpaper"
+check "blur region: tails into the bar above and below" ui_field_is '[.panelWindow.blurParts.tails | to_entries[] | select(.value.square.width > 0) | .key] | join(",")' 0,1
+check "no tail into the screen edge" pixel_is $((bx + kw + 2)) $((kt + 2)) "$wallpaper"
+snapshot 07a-middle-panel "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, 300 * s, (h / 2 - 150) * s }')"
+hf panel close >/dev/null || true
+check "kit panel closes" wait_for 5 ui_field_is .panel null
 
 click $clock_button_x $clock_button_y || true
 check "click on the clock opens its panel" wait_for 5 ui_field_is .panel.name clock
@@ -377,6 +444,18 @@ hf panel open clock >/dev/null || true
 check "panel opens on the primary output by default" wait_for 5 ui_field_is .panel.output HEADLESS-2
 check "panel fits on a compact output" wait_for 5 ui_field_is '.panelWindow != null and .panelWindow.height <= .panelWindow.screenHeight' true
 check "panel content scrolls when the output is too small" ui_field_is '.panelWindow.scrollable' true
+check "a full-height panel touches both screen edges" ui_field_is .panelWindow.edge both
+check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
+# HEADLESS-2 sits at x=4000 in the layout (e2e_add_output); 300 physical px
+# tall, so its logical height depends on the scale.
+h2=4000
+cw2=$(pw contentWidth) || true
+sh2=$(pw screenHeight) || true
+check "full height: top-right tail joins the top edge" pixel_is $((h2 + bx + cw2 + 2)) 2 305020
+check "...curving away from it" pixel_is $((h2 + bx + cw2 + 2)) $((tail - 2)) "$wallpaper"
+check "full height: bottom-right tail joins the bottom edge" pixel_is $((h2 + bx + cw2 + 2)) $((sh2 - 2)) 305020
+check "...curving away from it" pixel_is $((h2 + bx + cw2 + 2)) $((sh2 - tail + 2)) "$wallpaper"
+snap_output=HEADLESS-2 snapshot 07c-full-height-panel "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 440 * s, 300 }')"
 click $desktop_x $desktop_y || true
 check "click on another output closes the panel" wait_for 5 ui_field_is .panel null
 hf bar hide --output HEADLESS-1 >/dev/null || true
@@ -420,6 +499,9 @@ check "backend exits cleanly on SIGTERM" test "$rc" -eq 0
 check "UI exits with the backend" wait_for 5 sh -c "! kill -0 ${new_ui:-0}"
 check "socket is removed on shutdown" test ! -e "$socket"
 check "CLI reports not running (exit 2)" exits_with 2 hf status
+
+qml_errors() { ! grep -E 'ReferenceError|TypeError|Unable to assign|is not a type|Cannot assign' "$out/hf-shell.log"; }
+check "no QML binding/type errors in the UI log" qml_errors
 
 # --- Summary ----------------------------------------------------------------
 echo "$pass passed, $fail failed"
