@@ -4,6 +4,10 @@ import QtQuick
 // wraps it in the shared Panel chrome; it has no bar button, so it opens
 // centred on the screen.
 Item {
+    // PanelHost scales its open/close animation by this: slow enough for the
+    // e2e scenario to observe intermediate states.
+    readonly property real animationScale: 10
+
     implicitWidth: 240
     implicitHeight: 120
 

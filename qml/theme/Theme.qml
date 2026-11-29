@@ -54,6 +54,9 @@ Singleton {
     // "tails" that join a panel to the bar and to the screen edge.
     readonly property int panelRadius: 16
     readonly property int panelTail: 28
+    // Panels grow out of their anchor on open and shrink back on close.
+    readonly property int panelOpenMs: 220
+    readonly property int panelCloseMs: 160
 
     function apply(theme: var): void {
         const c = theme.colors;

@@ -322,6 +322,12 @@ check "...curving away from it" pixel_is $((bx + cw + 2)) $((tail - 2)) "$wallpa
 check "bottom-left tail joins the bar" pixel_is $((bx + 2)) $((pb + 2)) 305020
 check "...curving away from it" pixel_is $((bx + tail - 2)) $((pb + 2)) "$wallpaper"
 check "outer corner is rounded" pixel_is $((bx + cw - 2)) $((pb - 2)) "$wallpaper"
+# Open/close animation: the panel grows out of its anchor (the button's
+# centre). Sampled from the geometry the panel draws with, at half progress.
+anchor=$(pw anchorY) || true
+check "growing: a top-edge panel keeps its top at the screen edge" ui_field_is '.panelWindow.growth.top' 0
+check "...its bottom is halfway from the anchor" ui_field_is "(.panelWindow.growth.bottom - ($anchor + $pb) / 2) | fabs <= 1" true
+check "...and it is half as wide" ui_field_is "(.panelWindow.growth.width - $cw / 2) | fabs <= 1" true
 check "the bar side of the panel is square" pixel_is "$bx" $((pb - 1)) 305020
 # Blur (ext-background-effect; sway lacks it, so only the requested shape is
 # checked): the panel rect plus exactly the tails that are drawn.
@@ -360,6 +366,8 @@ snapshot 07-calendar-next-month "$panel_crop"
 key Escape || true
 check "Escape closes the panel" wait_for 5 ui_field_is .panel null
 check "closed panel is gone from the screen" wait_for 5 pixel_is $panel_x $panel_y "$wallpaper"
+check "...after its close animation the bar has no panel left" wait_for 5 ui_field_is '.bars[0].panelCount' 0
+check "...and its surface is the strip again" wait_for 5 ui_field_is '.bars[0].surfaceWidth' "$bx"
 
 # A panel without a bar button (the e2e kit fixture) centres on the screen:
 # away from the edges it has tails into the bar above and below.
@@ -378,10 +386,36 @@ check "...curving away from it" pixel_is $((bx + tail - 2)) $((kb + 2)) "$wallpa
 check "top outer corner is rounded" pixel_is $((bx + kw - 2)) $((kt + 2)) "$wallpaper"
 check "bottom outer corner is rounded" pixel_is $((bx + kw - 2)) $((kb - 2)) "$wallpaper"
 check "blur region: tails into the bar above and below" ui_field_is '[.panelWindow.blurParts.tails | to_entries[] | select(.value.square.width > 0) | .key] | join(",")' 0,1
+# shellcheck disable=SC2016 # jq variables, not shell
+check "growing: a middle panel grows symmetrically out of its anchor" ui_field_is '.panelWindow as $w | ($w.growth.top + $w.growth.bottom) / 2 - $w.anchorY | fabs <= 1' true
+check "...reaching halfway to its final edges" ui_field_is "(.panelWindow.growth.top - (.panelWindow.anchorY + $kt) / 2) | fabs <= 1" true
 check "no tail into the screen edge" pixel_is $((bx + kw + 2)) $((kt + 2)) "$wallpaper"
 snapshot 07a-middle-panel "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, 300 * s, (h / 2 - 150) * s }')"
+# The animation itself, observed: the kit fixture animates 10x slower
+# (animationScale), which gives a deterministic window to look into.
+reserved_x() { swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .rect.x'; }
+# Exclusive (not on-demand) keyboard while open: niri only focuses an
+# on-demand surface on click, so Escape after a CLI/keybinding open failed.
+check "the bar takes the keyboard exclusively while a panel is open" ui_field_is '.bars[0].keyboardFocus' exclusive
+check "compositor reserves only the strip while the bar surface is wider" ui_field_is "(.bars[0].surfaceWidth > $bx) and ($(reserved_x) == $bx)" true
 hf panel close >/dev/null || true
 check "kit panel closes" wait_for 5 ui_field_is .panel null
+check "...but stays drawn, shrinking into its anchor" ui_field_is '.bars[0].panels | map(select(.closing and .progress > 0 and .progress < 1)) | length' 1
+check "...then it is gone" wait_for 5 ui_field_is '.bars[0].panelCount' 0
+hf panel open kit >/dev/null || true
+check "an opening panel grows: part way, not settled" wait_for 5 ui_field_is '(.panelWindow.settled | not) and .bars[0].panels[0].progress > 0 and .bars[0].panels[0].progress < 1' true
+check "...drawn narrower than its content" ui_field_is '(.panelWindow.shape.width // 1e9) < .panelWindow.contentWidth' true
+check "...and takes input only where it is drawn" ui_field_is '(.panelWindow.inputRect.width // 1e9) < .panelWindow.contentWidth' true
+check "...then settles" wait_for 5 ui_field_is .panelWindow.settled true
+hf panel close >/dev/null || true
+hf panel open kit >/dev/null || true
+check "rapid reopen: the old opening shrinks first, the new one waits" ui_field_is '.bars[0].panels | map("\(.closing)/\(.progress == 0)") | join(" ")' "true/false false/true"
+check "...then only the newest remains" wait_for 5 ui_field_is '.bars[0].panels | length' 1
+check "...open, and it is the current opening" wait_for 5 ui_field_is '.panelWindow.settled and .bars[0].panels[0].gen == .panel.gen' true
+key Escape || true
+check "...and it still takes the keyboard (Escape closes it)" wait_for 5 ui_field_is .panel null
+check "...and leaves" wait_for 5 ui_field_is '.bars[0].panelCount' 0
+check "...and the bar gives the keyboard back" ui_field_is '.bars[0].keyboardFocus' none
 
 click $clock_button_x $clock_button_y || true
 check "click on the clock opens its panel" wait_for 5 ui_field_is .panel.name clock

@@ -33,10 +33,81 @@ Item {
     property var buttons: ({})
 
     readonly property var current: PanelState.current
-    // The open panel on this bar, or null.
-    readonly property Item panel: repeater.count > 0 ? repeater.itemAt(0) : null
-    // Extra width the bar needs for it.
-    readonly property int panelWidth: panel?.implicitWidth ?? 0
+    // Key ("name#gen") of the panel open on this bar, or "".
+    readonly property string currentKey: current !== null && current.output === screen?.name ? current.name + "#" + current.gen : ""
+    // The open panel on this bar (not one that is closing), or null.
+    property Item panel: null
+    // Panels still playing their close animation. A new opening on this
+    // bar waits for them, so only one panel is drawn (and blurred) at a time.
+    property int closingCount: 0
+    // The panel that is drawn: one closing, else the open one.
+    readonly property Item drawnPanel: {
+        for (let i = 0; i < repeater.count; i++) {
+            const item = repeater.itemAt(i);
+            if (item?.closing)
+                return item;
+        }
+        return panel;
+    }
+    // Panels drawn, including ones playing their close animation.
+    readonly property int panelCount: repeater.count
+    // Extra width the bar needs for them.
+    readonly property int panelWidth: {
+        let w = 0;
+        for (let i = 0; i < repeater.count; i++)
+            w = Math.max(w, repeater.itemAt(i)?.implicitWidth ?? 0);
+        return w;
+    }
+
+    // Panels outlive their opening so they can animate out: one entry per
+    // drawn panel, `closing` once PanelState moved on.
+    ListModel {
+        id: openings
+    }
+
+    // For `ui inspect`.
+    function inspectPanels(): var {
+        const result = [];
+        for (let i = 0; i < repeater.count; i++) {
+            const item = repeater.itemAt(i);
+            if (item)
+                result.push({ key: item.key, gen: item.gen, closing: item.closing, progress: item.progress });
+        }
+        return result;
+    }
+
+    function countClosing(): void {
+        let n = 0;
+        for (let i = 0; i < openings.count; i++)
+            n += openings.get(i).closing ? 1 : 0;
+        closingCount = n;
+    }
+
+    function sync(): void {
+        for (let i = 0; i < openings.count; i++) {
+            if (openings.get(i).key !== currentKey)
+                openings.setProperty(i, "closing", true);
+        }
+        countClosing();
+        let found = false;
+        for (let i = 0; i < openings.count; i++)
+            found = found || openings.get(i).key === currentKey;
+        if (currentKey !== "" && !found)
+            openings.append({ key: currentKey, closing: false });
+    }
+
+    function finished(key: string): void {
+        for (let i = 0; i < openings.count; i++) {
+            if (openings.get(i).key === key) {
+                openings.remove(i);
+                countClosing();
+                return;
+            }
+        }
+    }
+
+    onCurrentKeyChanged: sync()
+    Component.onCompleted: sync()
 
     readonly property var components: ({
             clock: clockPanel,
@@ -56,10 +127,13 @@ Item {
 
         Panel {
             property point origin
+            readonly property real animationScale: fixture.item?.animationScale ?? 1
 
             title: "Kit"
 
             Loader {
+                id: fixture
+
                 source: PanelState.kitFixture
             }
         }
@@ -74,7 +148,7 @@ Item {
 
             required property int modelData
             // The open panel when it is on this output: the scrim shares the
-            // Top layer with the bar, so it leaves a hole where the panel
+            // Overlay layer with the bar, so it leaves a hole where the panel
             // takes input.
             readonly property var panel: PanelState.window?.screen === host.screen ? PanelState.window : null
 
@@ -107,7 +181,9 @@ Item {
 
             // New namespace; no blur rule should match it.
             WlrLayershell.namespace: "hf-shell-scrim"
-            WlrLayershell.layer: WlrLayer.Top
+            // Same layer as the bar while a panel is open (Overlay: above
+            // fullscreen windows too).
+            WlrLayershell.layer: WlrLayer.Overlay
             WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
 
             MouseArea {
@@ -118,23 +194,26 @@ Item {
         }
     }
 
-    // The panel itself, keyed "name#gen".
+    // The panels, one per opening (see `openings`).
     //
     // Shape: one surface with the bar strip (same colour, square on the bar
     // side), rounded outer corners, and concave "tails" joining it to the bar
     // above/below or, where it touches the top/bottom screen edge, to that
-    // edge right of the panel.
+    // edge right of the panel. It grows out of its anchor (the button's
+    // centre) on open and shrinks back into it on close: the drawn rect,
+    // tails, blur and content clip follow `progress`.
     Repeater {
         id: repeater
 
-        model: host.current !== null && host.current.output === host.screen?.name ? [host.current.name + "#" + host.current.gen] : []
+        model: openings
 
         Item {
             id: win
 
-            required property string modelData
-            readonly property string name: modelData.split("#")[0]
-            readonly property int gen: parseInt(modelData.split("#")[1])
+            required property string key
+            required property bool closing
+            readonly property string name: key.split("#")[0]
+            readonly property int gen: parseInt(key.split("#")[1])
             readonly property ShellScreen screen: host.screen
             readonly property Item button: host.buttons[name] ?? null
             readonly property int screenHeight: host.height
@@ -167,17 +246,52 @@ Item {
             readonly property string edge: atTop && atBottom ? "both" : atTop ? "top" : atBottom ? "bottom" : "none"
             readonly property int padTop: atTop ? 0 : tail
             readonly property int padBottom: atBottom ? 0 : tail
-            // The slide-in has finished (for `ui inspect`: targets are final).
-            readonly property bool settled: frame.x === 0
-            // Where the panel takes input, in bar coordinates (static: not
-            // moved by the slide).
-            readonly property rect inputRect: Qt.rect(host.x + x, contentTop, contentWidth, contentHeight)
+            // Height of the finished shape, tails included.
+            readonly property int shapeHeight: Math.min(padTop + contentHeight + padBottom, screenHeight - (contentTop - padTop))
 
-            // Outline in panel coordinates (SVG; arc sweep 1 = convex
-            // corner, 0 = concave tail).
+            // 0 = collapsed into the anchor, 1 = open (eased by the animations).
+            property real progress: 0
+            // Content may slow the animation down (the e2e kit fixture does).
+            readonly property real animationScale: loader.item?.animationScale ?? 1
+            // Opens once no other panel on this bar is still closing.
+            readonly property bool mayOpen: !closing && host.closingCount === 0
+            // The open animation has finished (for `ui inspect`: targets are final).
+            readonly property bool settled: progress === 1 && !closing
+            // The drawn geometry at `progress`.
+            readonly property var shape: geometryAt(progress)
+            // Where the panel takes input, in bar coordinates: the drawn part
+            // of the content rect (nothing while closing), so a click on a
+            // part not drawn yet reaches the scrim.
+            readonly property rect inputRect: {
+                if (closing)
+                    return Qt.rect(0, 0, 0, 0);
+                const top = Math.max(contentTop, Math.round(shape.top));
+                const bottom = Math.min(contentTop + contentHeight, Math.round(shape.bottom));
+                return Qt.rect(host.x, top, Math.round(shape.width), Math.max(0, bottom - top));
+            }
+
+            // Drawn rect (screen y, x from the bar edge) and tail size at
+            // progress p: the top and bottom move from the anchor to their
+            // final place (an edge the panel touches stays put), the width
+            // and the tails grow from nothing.
+            function geometryAt(p: real): var {
+                const lerp = (a, b) => a + (b - a) * p;
+                const finalBottom = contentTop + contentHeight;
+                return {
+                    top: atTop ? 0 : lerp(anchorY, contentTop),
+                    bottom: atBottom ? screenHeight : lerp(anchorY, finalBottom),
+                    width: contentWidth * p,
+                    tail: tail * p
+                };
+            }
+
+            // Outline in panel coordinates = screen y (SVG; arc sweep 1 =
+            // convex corner, 0 = concave tail).
             readonly property string outline: {
-                const w = contentWidth, t = tail, r = Math.min(radius, contentWidth / 2, contentHeight / 2);
-                const top = padTop, bottom = padTop + contentHeight;
+                const g = shape, w = g.width, t = g.tail, top = g.top, bottom = g.bottom;
+                if (w <= 0 || bottom <= top)
+                    return "";
+                const r = Math.min(radius * progress, w / 2, (bottom - top) / 2);
                 let d;
                 if (atTop)
                     d = `M 0 0 L ${w + t} 0 A ${t} ${t} 0 0 0 ${w} ${t} `;
@@ -189,26 +303,27 @@ Item {
                     d += `L ${w} ${bottom - r} A ${r} ${r} 0 0 1 ${w - r} ${bottom} L ${t} ${bottom} A ${t} ${t} 0 0 0 0 ${bottom + t} `;
                 if (atTop)
                     return d + "Z";
-                return d + `L 0 0 A ${t} ${t} 0 0 0 ${t} ${top} Z`;
+                return d + `L 0 ${top - t} A ${t} ${t} 0 0 0 ${t} ${top} Z`;
             }
 
-            // Background blur with the panel's exact shape, in bar
-            // coordinates (ext-background-effect: the bar requests the strip
-            // plus these). Each tail is a t×t square minus the circle its
-            // curve follows; absent tails are empty. Shifted with the
-            // slide-in so the blur never runs ahead of the painted panel.
+            // Background blur with the drawn shape, in bar coordinates
+            // (ext-background-effect: the bar requests the strip plus these).
+            // Each tail is a t×t square minus the circle its curve follows;
+            // absent tails are null.
             readonly property var blurParts: {
-                const w = contentWidth, t = tail, b = padTop + contentHeight;
-                const ox = host.x + x + Math.round(frame.x), oy = y;
-                const none = null;
-                const tailPart = (on, sx, sy, cx, cy) => on ? {
-                    square: { x: ox + sx, y: oy + sy, width: t, height: t },
-                    circle: { x: ox + cx - t, y: oy + cy - t, width: 2 * t, height: 2 * t }
-                } : { square: none, circle: none };
+                const g = shape, w = Math.round(g.width), t = Math.round(g.tail);
+                const top = Math.round(g.top), b = Math.round(g.bottom), ox = host.x;
+                if (w <= 0 || b <= top)
+                    return null;
+                const tailPart = (on, sx, sy, cx, cy) => on && t > 0 ? {
+                    square: { x: ox + sx, y: sy, width: t, height: t },
+                    circle: { x: ox + cx - t, y: cy - t, width: 2 * t, height: 2 * t }
+                } : { square: null, circle: null };
                 return {
-                    panel: { x: ox, y: oy + padTop, width: w, height: contentHeight },
+                    panel: { x: ox, y: top, width: w, height: b - top },
+                    radius: Math.round(Math.min(radius * progress, w / 2, (b - top) / 2)),
                     tails: [
-                        tailPart(!atTop, 0, 0, t, 0), // into the bar, above
+                        tailPart(!atTop, 0, top - t, t, top - t), // into the bar, above
                         tailPart(!atBottom, 0, b, t, b + t), // into the bar, below
                         tailPart(atTop, w, 0, w + t, t), // into the top edge
                         tailPart(atBottom, w, b - t, w + t, b - t) // into the bottom edge
@@ -216,45 +331,87 @@ Item {
                 };
             }
 
-            y: contentTop - padTop
             implicitWidth: contentWidth + (atTop || atBottom ? tail : 0)
-            implicitHeight: Math.min(padTop + contentHeight + padBottom, screenHeight - y)
+            implicitHeight: shapeHeight
             width: implicitWidth
-            height: implicitHeight
-            clip: true
+            height: screenHeight
+            focus: !closing
+            Keys.onEscapePressed: PanelState.dismiss(gen)
 
-            Item {
-                id: frame
+            NumberAnimation {
+                id: openAnimation
 
-                width: win.width
-                height: win.height
-                focus: true
-                Keys.onEscapePressed: PanelState.dismiss(win.gen)
+                target: win
+                property: "progress"
+                to: 1
+                duration: Theme.panelOpenMs * win.animationScale
+                easing.type: Easing.OutCubic
+            }
 
-                // Slide out of the bar on every open.
-                NumberAnimation on x {
-                    from: -win.implicitWidth
-                    to: 0
-                    duration: 140
-                    easing.type: Easing.OutCubic
-                }
+            NumberAnimation {
+                id: closeAnimation
 
-                Shape {
-                    anchors.fill: parent
-                    preferredRendererType: Shape.CurveRenderer
+                target: win
+                property: "progress"
+                to: 0
+                duration: Theme.panelCloseMs * win.animationScale
+                easing.type: Easing.InCubic
+                onFinished: host.finished(win.key)
+            }
 
-                    ShapePath {
-                        fillColor: Theme.panelBg
-                        strokeWidth: -1
+            onClosingChanged: {
+                if (!closing)
+                    return;
+                if (host.panel === win)
+                    host.panel = null;
+                if (PanelState.content === loader.item)
+                    PanelState.content = null;
+                if (PanelState.window === win)
+                    PanelState.window = null;
+                openAnimation.stop();
+                // Never drawn (it was waiting for another panel to close):
+                // nothing to animate.
+                if (progress === 0)
+                    host.finished(win.key);
+                else
+                    closeAnimation.start();
+            }
+            onMayOpenChanged: {
+                if (mayOpen && progress === 0 && !openAnimation.running)
+                    openAnimation.start();
+            }
 
-                        PathSvg {
-                            path: win.outline
-                        }
+            Shape {
+                anchors.fill: parent
+                preferredRendererType: Shape.CurveRenderer
+                visible: win.outline !== ""
+
+                ShapePath {
+                    fillColor: Theme.panelBg
+                    strokeWidth: -1
+
+                    PathSvg {
+                        path: win.outline
                     }
                 }
+            }
+
+            // The content sits at its final place, revealed by the growing
+            // rect and fading in over the second half of the animation.
+            Item {
+                id: reveal
+
+                y: win.shape.top
+                width: win.shape.width
+                height: Math.max(0, win.shape.bottom - win.shape.top)
+                clip: true
+                opacity: Math.max(0, win.progress * 2 - 1)
+                // Interactive only while open and visible; Escape (on the
+                // panel item) works from the first frame.
+                enabled: !win.closing && opacity > 0
 
                 Flickable {
-                    y: win.padTop
+                    y: win.contentTop - reveal.y
                     width: win.contentWidth
                     height: win.contentHeight
                     clip: true
@@ -270,20 +427,25 @@ Item {
                         onLoaded: {
                             // The bar's surface starts at the screen's origin,
                             // so scene coordinates (mapToItem(null, …), which
-                            // include the slide and scroll offsets) are screen
-                            // coordinates.
+                            // include the scroll offset) are screen coordinates.
                             item.origin = Qt.point(0, 0);
-                            PanelState.content = item;
+                            if (!win.closing)
+                                PanelState.content = item;
                         }
                     }
                 }
             }
 
             Component.onCompleted: {
-                frame.forceActiveFocus();
+                host.panel = win;
                 PanelState.window = win;
+                win.forceActiveFocus();
+                if (mayOpen)
+                    openAnimation.start();
             }
             Component.onDestruction: {
+                if (host.panel === win)
+                    host.panel = null;
                 if (PanelState.content === loader.item)
                     PanelState.content = null;
                 if (PanelState.window === win)

@@ -25,7 +25,6 @@ PanelWindow {
     implicitWidth: Theme.barWidth + panelHost.panelWidth
     exclusionMode: ExclusionMode.Normal
     exclusiveZone: Theme.barWidth
-    focusable: panelHost.panel !== null
     color: "transparent"
     // The surface format is fixed when the window is created, which happens
     // before the backend's theme (and background_opacity) arrives. Always ask
@@ -45,7 +44,7 @@ PanelWindow {
     BackgroundEffect.blurRegion: Region {
         id: blur
 
-        readonly property var parts: panelHost.panel?.blurParts ?? null
+        readonly property var parts: panelHost.drawnPanel?.blurParts ?? null
 
         RectRegion {
             rect: blur.parts?.tails[0].square ?? null
@@ -87,8 +86,8 @@ PanelWindow {
             rect: blur.parts?.panel ?? null
             topLeftRadius: 0
             bottomLeftRadius: 0
-            topRightRadius: panelHost.panel?.atTop ? 0 : Theme.panelRadius
-            bottomRightRadius: panelHost.panel?.atBottom ? 0 : Theme.panelRadius
+            topRightRadius: panelHost.drawnPanel?.atTop ? 0 : (blur.parts?.radius ?? 0)
+            bottomRightRadius: panelHost.drawnPanel?.atBottom ? 0 : (blur.parts?.radius ?? 0)
         }
         // Mid-slide, the panel parts overlap the strip (blurred anyway) and
         // the compositor clips anything left of the surface.
@@ -97,8 +96,12 @@ PanelWindow {
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
     WlrLayershell.namespace: "hf-shell-bar"
-    WlrLayershell.layer: WlrLayer.Top
-    // Keyboard only while a panel is open here (Escape closes it).
+    // Overlay while a panel is drawn, so it shows (and gets the keyboard)
+    // above a fullscreen window too; Top otherwise.
+    WlrLayershell.layer: panelHost.panelCount > 0 ? WlrLayer.Overlay : WlrLayer.Top
+    // Keyboard only while a panel is open here (Escape closes it). Exclusive,
+    // not on-demand: niri gives an on-demand surface focus only on a click.
+    // Don't also bind `focusable`: it writes keyboardFocus (OnDemand/None).
     WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     Rectangle {
@@ -141,7 +144,9 @@ PanelWindow {
     Component.onCompleted: UiState.barWidgets[modelData.name] = {
         bar: bar,
         workspaces: workspaces,
-        apps: workspaceApps
+        apps: workspaceApps,
+        panels: panelHost,
+        keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus)
     }
     Component.onDestruction: {
         if (UiState.barWidgets[modelData?.name]?.workspaces === workspaces)

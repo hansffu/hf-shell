@@ -66,7 +66,17 @@ Singleton {
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {
-                height: PanelState.window.implicitHeight,
+                height: PanelState.window.shapeHeight,
+                anchorY: PanelState.window.anchorY,
+                // Drawn geometry halfway through the open/close animation.
+                growth: PanelState.window.geometryAt(0.5),
+                shape: PanelState.window.shape,
+                inputRect: {
+                    x: PanelState.window.inputRect.x,
+                    y: PanelState.window.inputRect.y,
+                    width: PanelState.window.inputRect.width,
+                    height: PanelState.window.inputRect.height
+                },
                 screenHeight: PanelState.window.screenHeight,
                 scrollable: PanelState.window.scrollable,
                 edge: PanelState.window.edge,
@@ -84,7 +94,11 @@ Singleton {
                 workspaces: UiState.barWidgets[screen.name]?.workspaces?.inspect() ?? [],
                 apps: UiState.barWidgets[screen.name]?.apps?.inspect() ?? [],
                 appsRegion: UiState.barWidgets[screen.name]?.apps?.region() ?? null,
-                height: UiState.barWidgets[screen.name]?.bar?.height ?? null
+                height: UiState.barWidgets[screen.name]?.bar?.height ?? null,
+                surfaceWidth: UiState.barWidgets[screen.name]?.bar?.width ?? null,
+                panelCount: UiState.barWidgets[screen.name]?.panels?.panelCount ?? null,
+                keyboardFocus: UiState.barWidgets[screen.name]?.keyboardFocus?.() ?? null,
+                panels: UiState.barWidgets[screen.name]?.panels?.inspectPanels() ?? []
             })),
             theme: {
                 bg: String(Theme.bg),
