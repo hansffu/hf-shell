@@ -250,6 +250,7 @@ Depends: M1 panel framework
 - [X] =hf-shell-shot=: ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
 - [X] Fix: bar surface was created opaque before the theme arrived, so =background_opacity= never applied (=surfaceFormat.opaque: false=; e2e check added)
 - [X] Headless e2e test: =hf-shell-e2e= (headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox
+- [X] Hermetic e2e fonts: own fonts.conf with fontconfig's alias rules from the store (host =/etc/fonts= made sandbox screenshots fall back to a serif font); =fc-match= checks; passes in a Goblins sandbox (no nix, no /dev/dri, no display)
 - [ ] Add =hf-shell-e2e= as a flake check (=checks.e2e=, wraps =--bin= in a =runCommand=)
 - [X] =ui inspect=: UI-reported state (counter, bars, theme) for e2e waits/assertions; extend per widget
 - [X] Scenario snapshots in e2e (=snapshot NAME= waits for a settled frame; overview.png; previous run kept); replaces before/after via =hf-shell-shot=

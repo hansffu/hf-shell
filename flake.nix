@@ -56,6 +56,20 @@
       # shells. See tests/e2e/.
       #   hf-shell-e2e   behavioural checks (pass/fail)
       #   hf-shell-shot  screenshots for visual inspection
+      # Hermetic fontconfig for the e2e tools: only DejaVu, with fontconfig's
+      # own alias rules from the store (sans-serif -> DejaVu Sans, ...). Must
+      # not include /etc/fonts: hosts differ and sandboxes have none, which
+      # made screenshots fall back to a serif font.
+      e2eFontsConf = pkgs.writeText "hf-shell-e2e-fonts.conf" ''
+        <?xml version="1.0"?>
+        <!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+        <fontconfig>
+          <dir>${pkgs.dejavu_fonts}</dir>
+          <cachedir prefix="xdg">fontconfig</cachedir>
+          <include ignore_missing="no">${pkgs.fontconfig.out}/etc/fonts/conf.d</include>
+        </fontconfig>
+      '';
+
       e2eTool =
         name: script:
         pkgs.writeShellApplication {
@@ -69,6 +83,7 @@
             coreutils
             gawk
             jq
+            fontconfig # fc-match: font hermeticity check
             gnugrep
             gnused
             git
@@ -79,8 +94,8 @@
             __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
             LIBGL_ALWAYS_SOFTWARE = "1";
             GALLIUM_DRIVER = "llvmpipe";
-            # Pinned fonts so screenshots are reproducible.
-            FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+            # Pinned fonts so screenshots are reproducible on any host.
+            FONTCONFIG_FILE = "${e2eFontsConf}";
             # Used by `--bin`-less runs (cargo build), which have no baked-in path.
             HF_SHELL_QUICKSHELL = lib.getExe quickshell;
             HF_E2E_FIXTURES = "${./tests/e2e/fixtures}";
@@ -109,6 +124,7 @@
           rust-analyzer
           quickshell
           kdePackages.qtdeclarative # qmlls, qmllint, qmlformat
+          imagemagick # inspect/measure e2e screenshots (magick)
           hf-shell-e2e # headless behavioural test
           hf-shell-shot # headless screenshots for visual inspection
         ];

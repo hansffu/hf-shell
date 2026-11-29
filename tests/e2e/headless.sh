@@ -125,6 +125,16 @@ bar_pixel_near() {
   }'
 }
 
+# Screenshots must not depend on the host's /etc/fonts.
+font_family_is() { # pattern expected-family
+  local got
+  got=$(fc-match -f '%{family}' "$1")
+  echo "fc-match $1 = $got (want $2)"
+  [ "$got" = "$2" ]
+}
+check "fonts are hermetic: sans-serif is DejaVu Sans" font_family_is sans-serif "DejaVu Sans"
+check "fonts are hermetic: monospace is DejaVu Sans Mono" font_family_is monospace "DejaVu Sans Mono"
+
 # --- Start: realistic palette (Stylix OneDark, opacity 0.7) -----------------
 wallpaper=5b4a8a
 use_fixture stylix-onedark
