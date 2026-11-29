@@ -80,6 +80,9 @@ make layout decisions.
 - Singletons: `pragma Singleton` + `Singleton { }` (Quickshell registers them
   automatically).
 - Never name a property `onSomething` — QML treats it as a signal handler.
+- Windows whose colour comes from `Theme` set `surfaceFormat.opaque: false`:
+  the surface format is fixed at creation, before the theme snapshot (and
+  `background_opacity`) arrives.
 - Use typed function signatures (`function f(x: string): void`).
 - Per-screen windows come from `Variants { model: Quickshell.screens }`;
   identify screens by `ShellScreen.name` (the connector, e.g. `DP-1`).
@@ -99,12 +102,98 @@ make layout decisions.
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
 - Layer namespace `hf-shell-bar`; bar anchored left/top/bottom, exclusive.
 
+## Testing (TDD)
+
+Every change is test-driven: **red → green → refactor.** Write the test
+first, run it and see it fail *for the expected reason*, then implement until
+it passes. A test that was never seen failing is not trusted. Bug fixes start
+with a test that reproduces the bug.
+
+Use the lowest layer that can express the behaviour:
+
+| Layer | Tool | For |
+| --- | --- | --- |
+| Rust unit | `cargo test` (`#[cfg(test)]` next to the code) | parsing, rules ported from AGS, service state transitions |
+| Backend integration | `server.rs` tests with fake `ui`/`cli` clients over a real socket | protocol, routing, snapshots, `ui.*` forwarding |
+| End-to-end scenario | `hf-shell-e2e` (`tests/e2e/headless.sh`) | anything user-visible: rendering, CLI → UI, config reload, lifecycle |
+| Visual inspection | scenario `snapshot`s from the same run, read as PNGs | layout, spacing, alignment, colour, typography — complements assertions, never replaces them |
+
+- Keep QML logic thin; QML behaviour is tested end-to-end. Push decisions
+  that need unit tests into Rust.
+- E2E checks observe through the CLI: backend state (`status`, `counter get`,
+  …) and **UI state via `hf-shell ui inspect`** (what QML holds and renders;
+  extend its handler in `Backend.qml` as widgets land). Wait for the *UI*, not
+  the backend, before asserting on or capturing what is drawn.
+- Pixel checks sample logical coordinates over a known background: the e2e
+  compositor draws a solid `#5b4a8a` wallpaper, so translucency is testable.
+  Prefer `ui inspect` for state and pixels only for what QML can't report
+  (colour actually on screen, blending).
+- Use `wait_for`, never bare `sleep`. One shell session per run; keep the
+  whole run under ~30 s.
+- Definition of done: `cargo test`, `cargo clippy --all-targets`,
+  `cargo fmt`, `hf-shell-e2e` all green; for UI changes the affected scenario
+  snapshots inspected at scale 1 and 2 (below); `TODO.org` updated.
+
+### Scenarios and visual inspection
+
+`hf-shell-e2e` runs the real backend and UI in headless sway (software
+OpenGL, isolated `$HOME`), so it needs no display and works in sandboxed
+shells. The scenario in `tests/e2e/headless.sh` is a sequence of steps:
+drive the shell (CLI commands, config writes), assert, and at meaningful
+points take a named screenshot:
+
+```sh
+hf bar hide >/dev/null || true
+check "bar hide removes the bar" wait_for 5 bar_pixel_is "$wallpaper"
+snapshot 04-bar-hidden
+```
+
+`snapshot NAME` waits until the screen has stopped changing (frames and
+animations land after the state change), then writes `NAME.png` (full output)
+and `NAME-detail.png` (zoomed bar crop) to `.shots/e2e/`. Each run also writes
+`overview.png` (all detail crops side by side) and moves the previous run to
+`.shots/e2e-prev/`, so every step can be compared before/after a change.
+
+Workflow for a change that affects what is drawn:
+
+1. **Write the scenario step first** (TDD): the commands that reach the new
+   state (e.g. open a panel), the assertions (`ui inspect` fields, pixels),
+   and a `snapshot NN-descriptive-name` once the state is reached. Number
+   steps so they sort in scenario order.
+2. **Run `hf-shell-e2e`** before implementing: assertions fail (red), and the
+   snapshots of existing steps become the "before" baseline.
+3. Implement until green.
+4. **Read the screenshots**: start with `.shots/e2e/overview.png`, then the
+   affected `NN-*-detail.png` next to `.shots/e2e-prev/` (same name). State
+   what you see versus the intent: alignment, clipping, spacing, contrast,
+   translucency over the wallpaper, state colours. Measure exact colours when
+   they matter: `magick .shots/e2e/NN-x.png -format '%[hex:p{X,Y}]' info:`.
+5. **HiDPI**: `hf-shell-e2e --scale 2` (snapshots in `.shots/e2e-scale2/`); try
+   `1.5` for fractional scaling when layout changes.
+6. **Report what you saw.** Anything wrong becomes a failing check before it
+   is fixed (that is how the opaque-surface and stale-frame bugs were caught).
+
+`hf-shell-shot` is for ad-hoc exploration only (try a palette with
+`--config`, a size, a quick look); review changes through scenario snapshots.
+
+Defaults: Stylix OneDark palette at `background_opacity = 0.7`
+(`tests/e2e/fixtures/`), 1280×720, purple wallpaper, UTC, DejaVu fonts.
+`.shots/` is gitignored; don't commit screenshots.
+
+Limits: the compositor is sway, not niri. Niri-specific behaviour (layer
+rules, blur, niri IPC) needs a fake niri socket in tests or a manual check in
+a real session. Rendering is software, so subtle antialiasing can differ from
+the GPU path.
+
 ## Workflow
 
 ```sh
-nix develop                 # cargo, clippy, rustfmt, rust-analyzer, quickshell, qmllint
+nix develop                 # cargo, clippy, rustfmt, rust-analyzer, quickshell, qmllint, e2e tools
 cargo test && cargo clippy --all-targets && cargo fmt
-cargo run                   # backend + UI from ./qml with QML hot reload
+hf-shell-e2e                # headless e2e scenario + snapshots in .shots/e2e (builds ./ first)
+hf-shell-e2e --scale 2      # same at HiDPI -> .shots/e2e-scale2
+hf-shell ui inspect         # what the running UI holds/renders (JSON)
+cargo run                   # backend + UI from ./qml with QML hot reload (needs a display)
 HF_SHELL_LOG=debug cargo run
 nix build                   # packaged build, runs tests; flake only sees git-tracked files
 ```
@@ -112,7 +201,6 @@ nix build                   # packaged build, runs tests; flake only sees git-tr
 - Verify Quickshell APIs against the v0.3 docs (https://quickshell.org/docs/)
   or source — not memory. Check that an API exists in 0.3.0 (nixos-26.05), not
   only in the latest release.
-- Validate UI changes at runtime: run the shell, use the CLI
-  (`hf-shell status`, `hf-shell ui ping`), `niri msg layers`, and a `grim`
-  screenshot. When killing processes in scripts, match precisely (e.g.
-  `pgrep -f '^/nix/store/[^ ]*quickshell'`) — loose `pkill -f` patterns can match your own shell.
+- When killing processes in scripts, match precisely (e.g.
+  `pgrep -f '^/nix/store/[^ ]*quickshell'` or `pgrep -P <backend pid>`) —
+  loose `pkill -f` patterns can match your own shell.

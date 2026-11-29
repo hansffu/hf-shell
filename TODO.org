@@ -246,7 +246,15 @@ Depends: M1 panel framework
 - [ ] Rust unit tests for every ported rule (sorting, thresholds, parsing)
 - [ ] Integration test: backend + fake UI client over the socket (exists for counter/ping; extend per service)
 - [ ] =qmllint= in =nix flake check= (needs Quickshell type info + =qs.*= import resolution, e.g. via Quickshell's generated =.qmlls.ini=/vfs)
-- [ ] Smoke test running Quickshell headless/nested (e.g. in a nested niri or cage) in CI if feasible
+- [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md
+- [X] =hf-shell-shot=: ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
+- [X] Fix: bar surface was created opaque before the theme arrived, so =background_opacity= never applied (=surfaceFormat.opaque: false=; e2e check added)
+- [X] Headless e2e test: =hf-shell-e2e= (headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox
+- [ ] Add =hf-shell-e2e= as a flake check (=checks.e2e=, wraps =--bin= in a =runCommand=)
+- [X] =ui inspect=: UI-reported state (counter, bars, theme) for e2e waits/assertions; extend per widget
+- [X] Scenario snapshots in e2e (=snapshot NAME= waits for a settled frame; overview.png; previous run kept); replaces before/after via =hf-shell-shot=
+- [ ] Fake niri IPC socket for e2e once M2 lands (deterministic workspaces/windows)
+- [ ] Occasional fidelity check against real niri (patched headless niri or NixOS VM test)
 ** TODO Parity and cut-over
 - [ ] Side-by-side checklist against =ags-final= for every :preserve: item above
 - [ ] Decide each :fix: item explicitly (keep AGS behaviour or change it) and note it in README

@@ -50,11 +50,50 @@
             platforms = lib.platforms.linux;
           };
         };
+
+      # Headless e2e tools: the real backend + Quickshell UI in headless sway.
+      # Need no display, GPU, D-Bus or session, so they run in sandboxed agent
+      # shells. See tests/e2e/.
+      #   hf-shell-e2e   behavioural checks (pass/fail)
+      #   hf-shell-shot  screenshots for visual inspection
+      e2eTool =
+        name: script:
+        pkgs.writeShellApplication {
+          inherit name;
+          runtimeInputs = with pkgs; [
+            sway-unwrapped # the wrapped sway insists on a D-Bus session
+            swaybg
+            grim
+            imagemagick
+            procps
+            coreutils
+            gawk
+            jq
+            gnugrep
+            gnused
+            git
+          ];
+          runtimeEnv = {
+            # Software OpenGL (llvmpipe) from the Nix store: sandboxes have no
+            # /run/opengl-driver and no /dev/dri.
+            __EGL_VENDOR_LIBRARY_FILENAMES = "${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json";
+            LIBGL_ALWAYS_SOFTWARE = "1";
+            GALLIUM_DRIVER = "llvmpipe";
+            # Pinned fonts so screenshots are reproducible.
+            FONTCONFIG_FILE = pkgs.makeFontsConf { fontDirectories = [ pkgs.dejavu_fonts ]; };
+            # Used by `--bin`-less runs (cargo build), which have no baked-in path.
+            HF_SHELL_QUICKSHELL = lib.getExe quickshell;
+            HF_E2E_FIXTURES = "${./tests/e2e/fixtures}";
+          };
+          text = builtins.readFile ./tests/e2e/lib.sh + builtins.readFile script;
+        };
+      hf-shell-e2e = e2eTool "hf-shell-e2e" ./tests/e2e/headless.sh;
+      hf-shell-shot = e2eTool "hf-shell-shot" ./tests/e2e/shot.sh;
     in
     {
       packages.${system} = {
         default = hf-shell;
-        inherit hf-shell;
+        inherit hf-shell hf-shell-e2e hf-shell-shot;
       };
 
       # The package build runs `cargo test`.
@@ -70,6 +109,8 @@
           rust-analyzer
           quickshell
           kdePackages.qtdeclarative # qmlls, qmllint, qmlformat
+          hf-shell-e2e # headless behavioural test
+          hf-shell-shot # headless screenshots for visual inspection
         ];
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";
         HF_SHELL_QUICKSHELL = lib.getExe quickshell;

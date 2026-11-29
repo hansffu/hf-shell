@@ -72,6 +72,9 @@ enum Command {
 enum UiCommand {
     /// Round-trip through the backend to the UI and back.
     Ping,
+    /// Print the state the UI currently holds and renders (JSON). Used by the
+    /// e2e tests to wait for the UI before asserting or taking screenshots.
+    Inspect,
 }
 
 #[derive(Subcommand, Clone, Copy)]
@@ -258,6 +261,9 @@ async fn run_client(command: Command, as_json: bool) -> ExitCode {
         Command::Ui {
             command: UiCommand::Ping,
         } => (method::UI_PING, None),
+        Command::Ui {
+            command: UiCommand::Inspect,
+        } => (method::UI_INSPECT, None),
         Command::Bar { action, output } => {
             (method::UI_BAR, Some(bar_params(*action, output.clone())))
         }
@@ -332,6 +338,9 @@ fn describe(command: &Command, result: &Value) -> String {
         Command::Ui {
             command: UiCommand::Ping,
         } => format!("pong from UI (screens: {})", join(&result["screens"])),
+        Command::Ui {
+            command: UiCommand::Inspect,
+        } => serde_json::to_string_pretty(result).unwrap_or_default(),
         Command::Bar { .. } => {
             let hidden = join(&result["hidden"]);
             if hidden.is_empty() {

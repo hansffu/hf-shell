@@ -43,7 +43,23 @@ Singleton {
             pong: true,
             screens: Quickshell.screens.map(screen => screen.name)
         }),
-        "ui.bar": params => UiState.applyBarAction(params.action, params.output ?? null)
+        "ui.bar": params => UiState.applyBarAction(params.action, params.output ?? null),
+        // What the UI currently holds and renders. Lets tests (and humans)
+        // wait for the UI rather than the backend. Extend it as widgets land.
+        "ui.inspect": params => ({
+            connected: root.connected,
+            counter: root.counter,
+            bars: Quickshell.screens.map(screen => ({
+                output: screen.name,
+                visible: UiState.barVisible(screen.name)
+            })),
+            theme: {
+                bg: String(Theme.bg),
+                primary: String(Theme.primary),
+                panelBg: String(Theme.panelBg),
+                backgroundOpacity: Theme.backgroundOpacity
+            }
+        })
     })
 
     readonly property var notificationHandlers: ({

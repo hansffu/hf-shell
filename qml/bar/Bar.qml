@@ -22,6 +22,10 @@ PanelWindow {
     exclusionMode: ExclusionMode.Auto
     focusable: false
     color: Theme.panelBg
+    // The surface format is fixed when the window is created, which happens
+    // before the backend's theme (and background_opacity) arrives. Always ask
+    // for an alpha channel so later opacity changes can take effect.
+    surfaceFormat.opaque: false
 
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.

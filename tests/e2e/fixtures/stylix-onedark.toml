@@ -1,0 +1,17 @@
+# Default palette for hf-shell-shot: what nix-dots generates from Stylix
+# (OneDark base16) at the opacity used on the real desktop.
+[appearance]
+background_opacity = 0.7
+
+[colors]
+bg = "21242b"
+border = "545862"
+danger = "e06c75"
+fg = "abb2bf"
+muted = "565c64"
+on_accent = "21242b"
+on_surface = "abb2bf"
+primary = "61afef"
+secondary = "c678dd"
+surface = "282c34"
+warning = "e5c07b"

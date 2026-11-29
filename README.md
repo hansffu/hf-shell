@@ -39,6 +39,7 @@ Every other subcommand talks to the running shell:
 | `hf-shell status` | Version, uptime, config path, whether the UI is connected |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
 | `hf-shell ui ping` | Round-trip to the UI process |
+| `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
 | `hf-shell counter get\|increment\|reset` | Demo of backend-owned state (temporary) |
 
 Add `--json` for machine-readable output. Exit codes: `0` success, `1` error,
@@ -144,6 +145,18 @@ cargo test
 cargo run                 # runs the QML from ./qml with hot reload
 nix build                 # packaged build (also runs the tests)
 ```
+
+End-to-end test (no display needed, works in sandboxed shells):
+
+```sh
+nix develop -c hf-shell-e2e           # builds ./ and tests it in headless sway
+hf-shell-e2e --bin ./result/bin/hf-shell   # test a packaged build instead
+hf-shell-e2e --scale 2                # same scenario at HiDPI
+hf-shell-e2e --keep                   # keep logs as well
+hf-shell-shot --config my.toml        # ad-hoc screenshot (exploration)
+```
+
+It runs the real backend and Quickshell UI in headless sway with software OpenGL, drives a scenario through the CLI, asserts on UI state (`hf-shell ui inspect`) and screen pixels, and saves a named screenshot at each scenario step in `.shots/e2e/` (plus `overview.png`; the previous run is kept in `.shots/e2e-prev/`). See `tests/e2e/headless.sh`.
 
 `cargo run` uses `./qml` directly, so QML edits reload live; Rust changes need a restart. To try a build next to a running shell, give it its own socket: `HF_SHELL_SOCKET=/tmp/hf-dev.sock cargo run` (both bars will reserve space).
 

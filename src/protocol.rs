@@ -28,6 +28,9 @@ pub mod method {
     pub const UI_PREFIX: &str = "ui.";
     /// CLI → backend → UI. Result: `{ "pong": true, "screens": [..] }`.
     pub const UI_PING: &str = "ui.ping";
+    /// CLI → backend → UI. Result: the state the UI holds/renders, e.g.
+    /// `{ "connected", "counter", "bars": [{ "output", "visible" }], "theme": {..} }`.
+    pub const UI_INSPECT: &str = "ui.inspect";
     /// CLI → backend → UI. Params: `{ "action": "toggle"|"show"|"hide", "output": string|null }`.
     pub const UI_BAR: &str = "ui.bar";
 
