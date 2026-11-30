@@ -85,7 +85,10 @@ Singleton {
                 tail: PanelState.window.tail,
                 contentTop: PanelState.window.contentTop,
                 contentHeight: PanelState.window.contentHeight,
-                contentWidth: PanelState.window.contentWidth
+                contentWidth: PanelState.window.contentWidth,
+                // The one drawn shape (canonical geometry) and the transition.
+                drawn: UiState.barWidgets[PanelState.window.screen?.name]?.panels?.drawn ?? null,
+                transition: UiState.barWidgets[PanelState.window.screen?.name]?.panels?.inspectTransition() ?? null
             } : null,
             bars: Quickshell.screens.map(screen => ({
                 output: screen.name,
@@ -97,12 +100,17 @@ Singleton {
                 height: UiState.barWidgets[screen.name]?.bar?.height ?? null,
                 surfaceWidth: UiState.barWidgets[screen.name]?.bar?.width ?? null,
                 panelCount: UiState.barWidgets[screen.name]?.panels?.panelCount ?? null,
+                shapes: UiState.barWidgets[screen.name]?.panels ? (UiState.barWidgets[screen.name].panels.outline !== "" ? 1 : 0) : null,
                 keyboardFocus: UiState.barWidgets[screen.name]?.keyboardFocus?.() ?? null,
-                panels: UiState.barWidgets[screen.name]?.panels?.inspectPanels() ?? []
+                layer: UiState.barWidgets[screen.name]?.layer?.() ?? null,
+                transition: UiState.barWidgets[screen.name]?.panels?.inspectTransition() ?? null,
+                panels: UiState.barWidgets[screen.name]?.panels?.inspectPanels() ?? [],
+                buttons: UiState.barWidgets[screen.name]?.buttons?.() ?? null
             })),
             theme: {
                 bg: String(Theme.bg),
                 primary: String(Theme.primary),
+                fg: String(Theme.fg),
                 panelBg: String(Theme.panelBg),
                 backgroundOpacity: Theme.backgroundOpacity
             }

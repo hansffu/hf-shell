@@ -8,6 +8,8 @@ Item {
     id: panel
 
     property string title
+    // Muted text after the title (e.g. a state or a section name).
+    property string subtitle
     property alias headerEnd: headerEndHolder.data
     default property alias content: body.data
     property int padding: 20
@@ -33,6 +35,13 @@ Item {
                 font.pixelSize: Theme.fontSize + 4
                 font.bold: true
                 elide: Text.ElideRight
+            }
+
+            Text {
+                visible: panel.subtitle !== ""
+                text: panel.subtitle
+                color: Theme.muted
+                font.pixelSize: Theme.fontSize
             }
 
             Row {

@@ -4,6 +4,7 @@ import Quickshell
 import Quickshell.Wayland
 import qs.services
 import qs.theme
+import "PanelGeometry.js" as Geo
 
 // The open panel of one bar, drawn inside the bar's own layer surface.
 //
@@ -11,7 +12,7 @@ import qs.theme
 // computes background effects (blur, xray) per surface, so a separate panel
 // surface got its own blur, sampled from whatever was behind it (a window),
 // while the bar's came from the wallpaper, with a hard edge between them.
-// One surface gives one effect. The bar widens while a panel is open (its
+// One surface gives one effect. The bar widens while a panel is drawn (its
 // exclusive zone stays the bar strip), takes the keyboard (Escape), and
 // limits input and blur to the strip plus the panel's shape (`inputRect`,
 // `blurParts`, in bar coordinates).
@@ -22,9 +23,14 @@ import qs.theme
 // leaves the bar strip free (another bar button switches panels with one
 // click) and has a hole where the panel takes input.
 //
-// The panel and the scrims are created per opening (keyed by
-// PanelState.current.gen): content state resets on every open, and an item
-// of an older opening can only dismiss that opening.
+// One shape is drawn per bar (`drawn`, PanelGeometry's canonical geometry)
+// and the host animates it: open grows it out of the button (the anchor),
+// close shrinks it back, and switching to another panel morphs it in one
+// continuous motion (a "blob" stretching toward the new button; how much
+// blob depends on the distance, see Theme.panelBlob*). Content is created
+// per opening (keyed by PanelState.current.gen): state resets on every
+// open, an item of an older opening can only dismiss that opening, and
+// outgoing content fades out inside the same shape.
 Item {
     id: host
 
@@ -35,32 +41,206 @@ Item {
     readonly property var current: PanelState.current
     // Key ("name#gen") of the panel open on this bar, or "".
     readonly property string currentKey: current !== null && current.output === screen?.name ? current.name + "#" + current.gen : ""
-    // The open panel on this bar (not one that is closing), or null.
+    // The open panel on this bar (the transition's target), or null.
     property Item panel: null
-    // Panels still playing their close animation. A new opening on this
-    // bar waits for them, so only one panel is drawn (and blurred) at a time.
-    property int closingCount: 0
-    // The panel that is drawn: one closing, else the open one.
-    readonly property Item drawnPanel: {
-        for (let i = 0; i < repeater.count; i++) {
-            const item = repeater.itemAt(i);
-            if (item?.closing)
-                return item;
-        }
-        return panel;
-    }
-    // Panels drawn, including ones playing their close animation.
+    // Openings present: the open one and outgoing ones still fading out.
     readonly property int panelCount: repeater.count
-    // Extra width the bar needs for them.
-    readonly property int panelWidth: {
-        let w = 0;
-        for (let i = 0; i < repeater.count; i++)
-            w = Math.max(w, repeater.itemAt(i)?.implicitWidth ?? 0);
-        return w;
+    // Something is drawn: a shape (even with no content left, e.g. closing
+    // in a switch's content gap) or an opening. The bar stays on Overlay.
+    readonly property bool active: drawn !== null || panelCount > 0
+
+    // The running (or last) transition: mode "open" | "close" | "switch"
+    // ("" at rest), canonical geometries from/to, blob factor, and
+    // `progress` 0..1 (linear; each mode applies its own easing).
+    property string mode: ""
+    property var from: null
+    // Close target (collapsed); open/switch follow the open panel's live
+    // placement (its content may still be laying out).
+    property var closeTo: null
+    readonly property var to: mode === "close" ? closeTo : panel?.placed ?? closeTo
+    property real blobFactor: 0
+    property real progress: 1
+    property int transitionId: 0
+    // The last retarget: progress of the interrupted transition, the
+    // geometry drawn then, and that transition's geometry recomputed at that
+    // progress (`ui inspect`: the new transition must start from it).
+    property var retarget: null
+    // The opening a close shrinks into.
+    property Item leaving: null
+
+    // The drawn shape (normalized canonical geometry), or null.
+    readonly property var drawn: {
+        if (mode !== "")
+            return Geo.normalize(geometryAt(progress), height);
+        return panel ? Geo.normalize(panel.placed, height) : null;
+    }
+    readonly property string outline: Geo.outline(drawn)
+    readonly property var blurParts: Geo.blurParts(drawn, x)
+    readonly property bool settled: panel !== null && mode === ""
+    // Where the open panel takes input, in bar coordinates: the drawn rect
+    // clipped to its content (nothing while closing). A click there on
+    // content that is still invisible is absorbed, not a dismissal.
+    readonly property rect inputRect: {
+        if (!panel || !drawn)
+            return Qt.rect(0, 0, 0, 0);
+        const top = Math.max(panel.contentTop, Math.round(drawn.top));
+        const bottom = Math.min(panel.contentTop + panel.contentHeight, Math.round(drawn.bottom));
+        return Qt.rect(x, top, Math.round(Math.min(drawn.w, panel.contentWidth)), Math.max(0, bottom - top));
+    }
+    // Extra width the bar needs: the drawn shape stays within the larger
+    // transition endpoint (squeeze and melting tails only shrink it), so
+    // this does not depend on which openings still exist.
+    readonly property int panelWidth: Math.ceil(Math.max(Geo.extent(drawn), mode !== "" ? Math.max(Geo.extent(from), Geo.extent(to)) : 0))
+
+    readonly property var blobSettings: ({
+            stretch: Theme.panelBlobStretch,
+            curve: Theme.panelBlobCurve,
+            squeeze: Theme.panelBlobSqueeze,
+            plateau: Theme.panelBlobPlateau,
+            radius: Theme.panelBlobRadius
+        })
+
+    function geometryFor(m: string, a: var, b: var, f: real, p: real): var {
+        if (m === "open")
+            return Geo.mix(a, b, Geo.easeOutCubic(p));
+        if (m === "close")
+            return Geo.mix(a, b, Geo.easeInCubic(p));
+        return Geo.blob(a, b, p, f, blobSettings);
     }
 
-    // Panels outlive their opening so they can animate out: one entry per
-    // drawn panel, `closing` once PanelState moved on.
+    function geometryAt(p: real): var {
+        return geometryFor(mode, from, to, blobFactor, p);
+    }
+
+    // 0 at or below Theme.panelBlobNear px between the anchors (a plain
+    // morph), 1 at or beyond Theme.panelBlobFar, linear in between.
+    function blobFor(distance: real): real {
+        const near = Theme.panelBlobNear, far = Theme.panelBlobFar;
+        return far <= near ? 1 : Geo.clamp01((distance - near) / (far - near));
+    }
+
+    // Content opacity of an opening in the current transition: the old
+    // content fades out early, the new one in late, each from what it showed
+    // when the transition started (`fadeFrom`).
+    function opacityOf(item: Item): real {
+        const p = progress;
+        if (item === panel) {
+            if (mode === "open")
+                return Math.max(item.fadeFrom, Geo.easeOutCubic(p) * 2 - 1);
+            if (mode === "switch")
+                return Math.max(item.fadeFrom, Geo.clamp01((p - 0.55) / 0.45));
+            return 1;
+        }
+        if (mode === "close")
+            return Math.min(item.fadeFrom, Math.max(0, (1 - Geo.easeInCubic(p)) * 2 - 1));
+        if (mode === "switch")
+            return item.fadeFrom * Math.max(0, 1 - p / 0.35);
+        return 0;
+    }
+
+    // Start a transition toward `target` (an opening) or, with null, close.
+    function transitionTo(target: Item): void {
+        // Sample what is on screen before anything changes.
+        const now = drawn;
+        const items = [];
+        for (let i = 0; i < repeater.count; i++) {
+            const item = repeater.itemAt(i);
+            if (item)
+                items.push(item);
+        }
+        for (const item of items)
+            item.fadeFrom = item.contentOpacity;
+        retarget = mode !== "" ? {
+            progress: progress,
+            geometry: now,
+            recomputed: Geo.normalize(geometryAt(progress), height)
+        } : null;
+        animation.stop();
+
+        const source = panel;
+        if (target === null) {
+            if (!now) {
+                mode = "";
+                panel = null;
+                cleanup();
+                return;
+            }
+            leaving = source ?? leaving;
+            from = now;
+            closeTo = Geo.collapsed(leaving ? leaving.placed : now, leaving ? leaving.anchorY : (now.top + now.bottom) / 2, height);
+            mode = "close";
+            panel = null;
+        } else if (!now || now.w < 1) {
+            from = now ?? Geo.collapsed(target.placed, target.anchorY, height);
+            mode = "open";
+            panel = target;
+        } else {
+            const origin = source ?? leaving;
+            from = now;
+            blobFactor = blobFor(origin ? Math.abs(target.anchorY - origin.anchorY) : 0);
+            mode = "switch";
+            panel = target;
+        }
+        // Outgoing content that is no longer visible goes at once (after
+        // this call: it may run while the repeater creates a delegate).
+        Qt.callLater(dropInvisible);
+        let scale = 1;
+        for (let i = 0; i < repeater.count; i++)
+            scale = Math.max(scale, repeater.itemAt(i)?.animationScale ?? 1);
+        const base = mode === "open" ? Theme.panelOpenMs : mode === "close" ? Theme.panelCloseMs : Theme.panelSwitchMs;
+        transitionId += 1;
+        animation.transitionId = transitionId;
+        animation.duration = base * scale;
+        progress = 0;
+        animation.start();
+    }
+
+    function transitionDone(id: int): void {
+        if (id !== transitionId)
+            return; // a stale finish of an interrupted transition
+        if (mode === "close")
+            leaving = null;
+        mode = "";
+        cleanup();
+    }
+
+    function dropInvisible(): void {
+        const keys = [];
+        for (let i = 0; i < repeater.count; i++) {
+            const item = repeater.itemAt(i);
+            if (item && item !== panel && item.closing && item.fadeFrom <= 0)
+                keys.push(item.key);
+        }
+        for (const key of keys)
+            finished(key);
+    }
+
+    // Drop every opening that is not the open panel.
+    function cleanup(): void {
+        const keys = [];
+        for (let i = 0; i < openings.count; i++) {
+            if (!panel || openings.get(i).key !== panel.key)
+                keys.push(openings.get(i).key);
+        }
+        for (const key of keys)
+            finished(key);
+    }
+
+    NumberAnimation {
+        id: animation
+
+        property int transitionId: 0
+
+        target: host
+        property: "progress"
+        from: 0
+        to: 1
+        easing.type: Easing.Linear
+        onFinished: host.transitionDone(transitionId)
+    }
+
+    // Openings outlive PanelState so their content can fade out: one entry
+    // per opening, `closing` once PanelState moved on.
     ListModel {
         id: openings
     }
@@ -71,16 +251,32 @@ Item {
         for (let i = 0; i < repeater.count; i++) {
             const item = repeater.itemAt(i);
             if (item)
-                result.push({ key: item.key, gen: item.gen, closing: item.closing, progress: item.progress });
+                result.push({
+                    key: item.key,
+                    gen: item.gen,
+                    closing: item.closing,
+                    progress: item.progress,
+                    opacity: item.contentOpacity,
+                    fadeFrom: item.fadeFrom
+                });
         }
         return result;
     }
 
-    function countClosing(): void {
-        let n = 0;
-        for (let i = 0; i < openings.count; i++)
-            n += openings.get(i).closing ? 1 : 0;
-        closingCount = n;
+    function inspectTransition(): var {
+        return {
+            mode: mode,
+            blob: blobFactor,
+            progress: progress,
+            from: from,
+            to: to,
+            now: drawn,
+            // While a transition runs: its geometry half-way, and frames
+            // sampled from early to late.
+            at: mode !== "" ? Geo.normalize(geometryAt(0.5), height) : null,
+            samples: mode !== "" ? [0.1, 0.25, 0.5, 0.75, 0.9].map(p => Geo.normalize(geometryAt(p), height)) : [],
+            retarget: retarget
+        };
     }
 
     function sync(): void {
@@ -88,19 +284,19 @@ Item {
             if (openings.get(i).key !== currentKey)
                 openings.setProperty(i, "closing", true);
         }
-        countClosing();
         let found = false;
         for (let i = 0; i < openings.count; i++)
             found = found || openings.get(i).key === currentKey;
         if (currentKey !== "" && !found)
-            openings.append({ key: currentKey, closing: false });
+            openings.append({ key: currentKey, closing: false }); // its item starts the transition
+        else if (currentKey === "" && (panel !== null || mode !== ""))
+            transitionTo(null);
     }
 
     function finished(key: string): void {
         for (let i = 0; i < openings.count; i++) {
             if (openings.get(i).key === key) {
                 openings.remove(i);
-                countClosing();
                 return;
             }
         }
@@ -111,6 +307,8 @@ Item {
 
     readonly property var components: ({
             clock: clockPanel,
+            bluetooth: bluetoothPanel,
+            network: networkPanel,
             kit: PanelState.kitFixture ? kitPanel : null
         })
 
@@ -118,6 +316,18 @@ Item {
         id: clockPanel
 
         ClockPanel {}
+    }
+
+    Component {
+        id: bluetoothPanel
+
+        BluetoothPanel {}
+    }
+
+    Component {
+        id: networkPanel
+
+        NetworkPanel {}
     }
 
     // E2E-only panel (HF_SHELL_E2E_KIT_PANEL): fixture content in the shared
@@ -194,14 +404,25 @@ Item {
         }
     }
 
-    // The panels, one per opening (see `openings`).
-    //
-    // Shape: one surface with the bar strip (same colour, square on the bar
-    // side), rounded outer corners, and concave "tails" joining it to the bar
-    // above/below or, where it touches the top/bottom screen edge, to that
-    // edge right of the panel. It grows out of its anchor (the button's
-    // centre) on open and shrinks back into it on close: the drawn rect,
-    // tails, blur and content clip follow `progress`.
+    // The one shape: same colour as the bar strip, square on the bar side,
+    // rounded outer corners, concave tails into the bar and the screen edge.
+    Shape {
+        width: host.panelWidth
+        height: host.height
+        preferredRendererType: Shape.CurveRenderer
+        visible: host.outline !== ""
+
+        ShapePath {
+            fillColor: Theme.panelBg
+            strokeWidth: -1
+
+            PathSvg {
+                path: host.outline
+            }
+        }
+    }
+
+    // Content, one per opening (see `openings`).
     Repeater {
         id: repeater
 
@@ -218,7 +439,6 @@ Item {
             readonly property Item button: host.buttons[name] ?? null
             readonly property int screenHeight: host.height
             readonly property int tail: Theme.panelTail
-            readonly property int radius: Theme.panelRadius
             readonly property int contentWidth: loader.implicitWidth
             readonly property int contentHeight: Math.min(loader.implicitHeight, screenHeight)
             // Content taller than the screen scrolls inside the panel.
@@ -244,171 +464,62 @@ Item {
             readonly property bool atTop: contentTop <= 0
             readonly property bool atBottom: contentTop + contentHeight >= screenHeight
             readonly property string edge: atTop && atBottom ? "both" : atTop ? "top" : atBottom ? "bottom" : "none"
-            readonly property int padTop: atTop ? 0 : tail
-            readonly property int padBottom: atBottom ? 0 : tail
             // Height of the finished shape, tails included.
-            readonly property int shapeHeight: Math.min(padTop + contentHeight + padBottom, screenHeight - (contentTop - padTop))
+            readonly property int shapeHeight: Math.min((atTop ? 0 : tail) + contentHeight + (atBottom ? 0 : tail), screenHeight - (contentTop - (atTop ? 0 : tail)))
+            // The shape at rest.
+            readonly property var placed: Geo.placed(contentTop, contentTop + contentHeight, contentWidth, screenHeight, tail, Theme.panelRadius)
 
-            // 0 = collapsed into the anchor, 1 = open (eased by the animations).
-            property real progress: 0
-            // Content may slow the animation down (the e2e kit fixture does).
+            // Content may slow the animations down (the e2e kit fixture does).
             readonly property real animationScale: loader.item?.animationScale ?? 1
-            // Opens once no other panel on this bar is still closing.
-            readonly property bool mayOpen: !closing && host.closingCount === 0
-            // The open animation has finished (for `ui inspect`: targets are final).
-            readonly property bool settled: progress === 1 && !closing
-            // The drawn geometry at `progress`.
-            readonly property var shape: geometryAt(progress)
-            // Where the panel takes input, in bar coordinates: the drawn part
-            // of the content rect (nothing while closing), so a click on a
-            // part not drawn yet reaches the scrim.
-            readonly property rect inputRect: {
-                if (closing)
-                    return Qt.rect(0, 0, 0, 0);
-                const top = Math.max(contentTop, Math.round(shape.top));
-                const bottom = Math.min(contentTop + contentHeight, Math.round(shape.bottom));
-                return Qt.rect(host.x, top, Math.round(shape.width), Math.max(0, bottom - top));
-            }
+            // Content opacity when the current transition started.
+            property real fadeFrom: 0
+            readonly property real contentOpacity: host.opacityOf(win)
+            // 0..1 through the transition it takes part in (1 at rest).
+            readonly property real progress: host.mode !== "" && (win === host.panel || closing) ? host.progress : 1
+            // For `ui inspect` (PanelState.window is the open opening).
+            readonly property bool settled: win === host.panel && host.settled
+            readonly property rect inputRect: win === host.panel ? host.inputRect : Qt.rect(0, 0, 0, 0)
+            readonly property var blurParts: host.blurParts
+            readonly property var shape: host.drawn ? {
+                top: host.drawn.top,
+                bottom: host.drawn.bottom,
+                width: host.drawn.w,
+                tail: Math.max(host.drawn.aT, host.drawn.aB, host.drawn.cT, host.drawn.cB)
+            } : null
 
-            // Drawn rect (screen y, x from the bar edge) and tail size at
-            // progress p: the top and bottom move from the anchor to their
-            // final place (an edge the panel touches stays put), the width
-            // and the tails grow from nothing.
+            // This panel's opening geometry at (linear) progress p.
             function geometryAt(p: real): var {
-                const lerp = (a, b) => a + (b - a) * p;
-                const finalBottom = contentTop + contentHeight;
-                return {
-                    top: atTop ? 0 : lerp(anchorY, contentTop),
-                    bottom: atBottom ? screenHeight : lerp(anchorY, finalBottom),
-                    width: contentWidth * p,
-                    tail: tail * p
-                };
+                const g = Geo.mix(Geo.collapsed(placed, anchorY, screenHeight), placed, p);
+                return { top: g.top, bottom: g.bottom, width: g.w, tail: tail * p };
             }
 
-            // Outline in panel coordinates = screen y (SVG; arc sweep 1 =
-            // convex corner, 0 = concave tail).
-            readonly property string outline: {
-                const g = shape, w = g.width, t = g.tail, top = g.top, bottom = g.bottom;
-                if (w <= 0 || bottom <= top)
-                    return "";
-                const r = Math.min(radius * progress, w / 2, (bottom - top) / 2);
-                let d;
-                if (atTop)
-                    d = `M 0 0 L ${w + t} 0 A ${t} ${t} 0 0 0 ${w} ${t} `;
-                else
-                    d = `M ${t} ${top} L ${w - r} ${top} A ${r} ${r} 0 0 1 ${w} ${top + r} `;
-                if (atBottom)
-                    d += `L ${w} ${bottom - t} A ${t} ${t} 0 0 0 ${w + t} ${bottom} L 0 ${bottom} `;
-                else
-                    d += `L ${w} ${bottom - r} A ${r} ${r} 0 0 1 ${w - r} ${bottom} L ${t} ${bottom} A ${t} ${t} 0 0 0 0 ${bottom + t} `;
-                if (atTop)
-                    return d + "Z";
-                return d + `L 0 ${top - t} A ${t} ${t} 0 0 0 ${t} ${top} Z`;
-            }
-
-            // Background blur with the drawn shape, in bar coordinates
-            // (ext-background-effect: the bar requests the strip plus these).
-            // Each tail is a t×t square minus the circle its curve follows;
-            // absent tails are null.
-            readonly property var blurParts: {
-                const g = shape, w = Math.round(g.width), t = Math.round(g.tail);
-                const top = Math.round(g.top), b = Math.round(g.bottom), ox = host.x;
-                if (w <= 0 || b <= top)
-                    return null;
-                const tailPart = (on, sx, sy, cx, cy) => on && t > 0 ? {
-                    square: { x: ox + sx, y: sy, width: t, height: t },
-                    circle: { x: ox + cx - t, y: cy - t, width: 2 * t, height: 2 * t }
-                } : { square: null, circle: null };
-                return {
-                    panel: { x: ox, y: top, width: w, height: b - top },
-                    radius: Math.round(Math.min(radius * progress, w / 2, (b - top) / 2)),
-                    tails: [
-                        tailPart(!atTop, 0, top - t, t, top - t), // into the bar, above
-                        tailPart(!atBottom, 0, b, t, b + t), // into the bar, below
-                        tailPart(atTop, w, 0, w + t, t), // into the top edge
-                        tailPart(atBottom, w, b - t, w + t, b - t) // into the bottom edge
-                    ]
-                };
-            }
-
-            implicitWidth: contentWidth + (atTop || atBottom ? tail : 0)
-            implicitHeight: shapeHeight
-            width: implicitWidth
+            width: host.panelWidth
             height: screenHeight
             focus: !closing
             Keys.onEscapePressed: PanelState.dismiss(gen)
 
-            NumberAnimation {
-                id: openAnimation
-
-                target: win
-                property: "progress"
-                to: 1
-                duration: Theme.panelOpenMs * win.animationScale
-                easing.type: Easing.OutCubic
-            }
-
-            NumberAnimation {
-                id: closeAnimation
-
-                target: win
-                property: "progress"
-                to: 0
-                duration: Theme.panelCloseMs * win.animationScale
-                easing.type: Easing.InCubic
-                onFinished: host.finished(win.key)
-            }
-
             onClosingChanged: {
                 if (!closing)
                     return;
-                if (host.panel === win)
-                    host.panel = null;
                 if (PanelState.content === loader.item)
                     PanelState.content = null;
                 if (PanelState.window === win)
                     PanelState.window = null;
-                openAnimation.stop();
-                // Never drawn (it was waiting for another panel to close):
-                // nothing to animate.
-                if (progress === 0)
-                    host.finished(win.key);
-                else
-                    closeAnimation.start();
-            }
-            onMayOpenChanged: {
-                if (mayOpen && progress === 0 && !openAnimation.running)
-                    openAnimation.start();
             }
 
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                visible: win.outline !== ""
-
-                ShapePath {
-                    fillColor: Theme.panelBg
-                    strokeWidth: -1
-
-                    PathSvg {
-                        path: win.outline
-                    }
-                }
-            }
-
-            // The content sits at its final place, revealed by the growing
-            // rect and fading in over the second half of the animation.
+            // The content sits at its final place, clipped to the drawn rect
+            // and faded by the transition.
             Item {
                 id: reveal
 
-                y: win.shape.top
-                width: win.shape.width
-                height: Math.max(0, win.shape.bottom - win.shape.top)
+                y: host.drawn ? host.drawn.top : 0
+                width: host.drawn ? host.drawn.w : 0
+                height: host.drawn ? Math.max(0, host.drawn.bottom - host.drawn.top) : 0
                 clip: true
-                opacity: Math.max(0, win.progress * 2 - 1)
-                // Interactive only while open and visible; Escape (on the
-                // panel item) works from the first frame.
-                enabled: !win.closing && opacity > 0
+                opacity: win.contentOpacity
+                // Interactive only while it is the open panel and visible;
+                // Escape (on the panel item) works from the first frame.
+                enabled: win === host.panel && opacity > 0
 
                 Flickable {
                     y: win.contentTop - reveal.y
@@ -437,15 +548,17 @@ Item {
             }
 
             Component.onCompleted: {
-                host.panel = win;
+                if (closing)
+                    return;
                 PanelState.window = win;
                 win.forceActiveFocus();
-                if (mayOpen)
-                    openAnimation.start();
+                host.transitionTo(win);
             }
             Component.onDestruction: {
                 if (host.panel === win)
                     host.panel = null;
+                if (host.leaving === win)
+                    host.leaving = null;
                 if (PanelState.content === loader.item)
                     PanelState.content = null;
                 if (PanelState.window === win)

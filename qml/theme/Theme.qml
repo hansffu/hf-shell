@@ -57,6 +57,21 @@ Singleton {
     // Panels grow out of their anchor on open and shrink back on close.
     readonly property int panelOpenMs: 220
     readonly property int panelCloseMs: 160
+    // Switching panels morphs one shape into the next (a "blob", tuned with
+    // the user on a prototype): the leading edge goes first, the trailing
+    // edge follows (stretch, edge easing exponent); mid-way, screen-edge
+    // tails melt into corners of panelBlobRadius and the width narrows by
+    // panelBlobSqueeze, plateau = how long that lasts. How much blob scales
+    // with the distance between the two anchors: none at panelBlobNear px
+    // (a plain morph), full at panelBlobFar.
+    readonly property int panelSwitchMs: 180
+    readonly property int panelBlobRadius: 20
+    readonly property real panelBlobStretch: 0.8
+    readonly property real panelBlobCurve: 2.5
+    readonly property real panelBlobSqueeze: 0.8
+    readonly property real panelBlobPlateau: 0.3
+    readonly property int panelBlobNear: 70
+    readonly property int panelBlobFar: 516
 
     function apply(theme: var): void {
         const c = theme.colors;

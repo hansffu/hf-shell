@@ -1,8 +1,8 @@
 [Icon Theme]
 Name=HfTest
-Comment=e2e fixture: an icon that only resolves when this theme is active; inherits Adwaita like full themes do (generic fallback icons)
+Comment=e2e fixture: icons that only resolve when this theme is active (apps; symbolic status icons: a solid #ff00ff 8x8 square in a transparent 16x16, so recolouring and transparency are testable); inherits Adwaita like full themes do (generic fallback icons)
 Inherits=Adwaita,hicolor
-Directories=scalable/apps
+Directories=scalable/apps,scalable/status
 
 [scalable/apps]
 Size=16
@@ -10,3 +10,10 @@ MinSize=8
 MaxSize=512
 Type=Scalable
 Context=Applications
+
+[scalable/status]
+Size=16
+MinSize=8
+MaxSize=512
+Type=Scalable
+Context=Status

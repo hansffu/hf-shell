@@ -180,6 +180,26 @@ snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
     -resize "$((snap_zoom * 100))%" "$snap_dir/$name-detail.png"
 }
 
+# An in-flight frame (e.g. mid-animation): captured at once, without waiting
+# for the screen to settle. Only the raw capture happens here (it must be
+# quick); frame_details makes the detail crops at the end of the run.
+frame_shots=()
+frame_shot() { # name [crop-geometry in physical pixels]
+  [ -n "$snap_dir" ] || return 0
+  local name=$1 crop=${2:-} output=${snap_output:-HEADLESS-1}
+  mkdir -p "$snap_dir"
+  [ -n "$crop" ] || crop=$(awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }')
+  grim -o "$output" "$snap_dir/$name.png"
+  frame_shots+=("$name|$crop")
+}
+frame_details() {
+  local entry
+  for entry in "${frame_shots[@]}"; do
+    magick "$snap_dir/${entry%%|*}.png" -crop "${entry#*|}" +repage -filter point \
+      -resize "$((snap_zoom * 100))%" "$snap_dir/${entry%%|*}-detail.png"
+  done
+}
+
 # All detail crops of a run side by side, in step order: one image to read.
 snapshot_overview() {
   [ -n "$snap_dir" ] || return 0

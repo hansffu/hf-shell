@@ -4,16 +4,24 @@ import qs.theme
 // A square-ish button on the bar. Hover: raised tint + border. Active (its
 // panel is open): no box, since the panel itself grows out of the bar next
 // to it; the foreground turns primary and a marker sits on the screen edge.
-// Children can bind their colour to `foreground`.
+// Children can bind their colour to `foreground`. `tooltip` shows on hover.
 Rectangle {
     id: button
 
     property bool active: false
+    property string tooltip: ""
     readonly property bool hovered: mouse.containsMouse
     readonly property color foreground: active ? Theme.primary : Theme.fg
     default property alias content: holder.data
 
     signal clicked
+
+    // Bar-relative rect (screen coordinates: the bar starts at the screen's
+    // origin) and tooltip, for `ui inspect`.
+    function geometry(): var {
+        const p = mapToItem(null, 0, 0);
+        return { x: Math.round(p.x), y: Math.round(p.y), width: width, height: height, visible: visible, tooltip: tooltip, tooltipShown: hovered && tooltip !== "" };
+    }
 
     implicitWidth: Theme.barWidth
     implicitHeight: Math.max(Theme.buttonHeight, holder.childrenRect.height + 8)
@@ -39,6 +47,12 @@ Rectangle {
         anchors.centerIn: parent
         width: childrenRect.width
         height: childrenRect.height
+    }
+
+    BarTooltip {
+        target: button
+        text: button.tooltip
+        shown: button.hovered
     }
 
     MouseArea {

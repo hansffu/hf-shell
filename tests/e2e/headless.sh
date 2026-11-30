@@ -118,7 +118,9 @@ pixel_is() { # x y colour
   echo "pixel $1,$2 $got (want $3)"
   [ "${got^^}" = "${3^^}" ]
 }
-bar_pixel() { pixel_at 10 $((logical_height - 20)); }
+# Inside the strip, left of the bottom buttons' icons; an active button's
+# marker covers it, so probe with no bottom-group panel open.
+bar_pixel() { pixel_at 2 $((logical_height - 20)); }
 bar_pixel_is() {
   local got
   got=$(bar_pixel)
@@ -408,14 +410,108 @@ check "...drawn narrower than its content" ui_field_is '(.panelWindow.shape.widt
 check "...and takes input only where it is drawn" ui_field_is '(.panelWindow.inputRect.width // 1e9) < .panelWindow.contentWidth' true
 check "...then settles" wait_for 5 ui_field_is .panelWindow.settled true
 hf panel close >/dev/null || true
+# Reopen once the close is visibly under way (so there is a partial shape).
+check "rapid reopen: the close is under way" wait_for 5 ui_field_is '.bars[0].transition | .mode == "close" and .progress > 0.05 and .progress < 0.5' true
 hf panel open kit >/dev/null || true
-check "rapid reopen: the old opening shrinks first, the new one waits" ui_field_is '.bars[0].panels | map("\(.closing)/\(.progress == 0)") | join(" ")' "true/false false/true"
+# Switching between panels on one bar morphs the one drawn shape (the
+# "blob", PanelHost) instead of closing and reopening. Spec (Theme): no blob
+# at <= 70 px between the anchors, full blob at >= 516 px; at full blob the
+# width narrows by 80 % half-way, edge tails melt into corners, bar tails stay.
+transition_field() { hf --json ui inspect | jq -r ".panelWindow.transition.$1 // empty"; }
+# The canonical geometry is never inverted: per side, corner + edge tail fit
+# in half the height, the top/bottom line runs left to right, and the bar
+# tails stay on screen ($sh: screen height).
+# shellcheck disable=SC2016 # jq variables
+geom_ok='(. as $g | ($g.bottom - $g.top) as $h | ($g.bT + $g.cT <= $h / 2 + 0.5) and ($g.bB + $g.cB <= $h / 2 + 0.5) and ($g.w - $g.bT + $g.cT >= $g.aT - 0.5) and ($g.w - $g.bB + $g.cB >= $g.aB - 0.5) and ($g.top - $g.aT >= -0.5) and ($g.bottom + $g.aB <= $sh + 0.5) and ([$g.aT, $g.bT, $g.cT, $g.aB, $g.bB, $g.cB, $g.w] | all(. >= 0)))'
+# Every sampled frame of the current transition (p 0.1 .. 0.9) and the drawn one.
+frames_ok=".panelWindow.screenHeight as \$sh | [.panelWindow.transition.samples[], .panelWindow.drawn] | all($geom_ok)"
+check "rapid reopen: the shape turns around instead of collapsing first" ui_field_is '.panelWindow.transition | .mode == "switch" and .from.w > 0 and .from.w < .to.w' true
+check "...from exactly where the closing shape was" ui_field_is '.panelWindow.transition | [.from.top - .retarget.recomputed.top, .from.bottom - .retarget.recomputed.bottom, .from.w - .retarget.recomputed.w] | map(fabs) | max <= 1' true
 check "...then only the newest remains" wait_for 5 ui_field_is '.bars[0].panels | length' 1
 check "...open, and it is the current opening" wait_for 5 ui_field_is '.panelWindow.settled and .bars[0].panels[0].gen == .panel.gen' true
+
+# kit (centred) -> clock (top edge): moving up. The slow kit sets the pace
+# while it is involved (animationScale of every opening in the transition).
+kit_anchor=$(pw anchorY) || true
+kit_w=$(pw contentWidth) || true
+hf panel open clock >/dev/null || true
+check "switch kit -> clock: one shape morphs (no close first)" ui_field_is '.panelWindow.transition.mode' switch
+check "...painted as a single shape" ui_field_is '.bars[0].shapes' 1
+clock_anchor=$(pw anchorY) || true
+clock_w=$(pw contentWidth) || true
+blob=$(transition_field blob) || true
+check "...blob amount from the anchor distance (0 at 70 px, 1 at 516 px)" ui_field_is "(.panelWindow.transition.blob - ([0, ([1, (((${clock_anchor:-0} - ${kit_anchor:-0}) | fabs) - 70) / 446] | min)] | max)) | fabs < 0.01" true
+check "...half-way: narrowed by 80 % of the blob" ui_field_is "(.panelWindow.transition.at.w - (${kit_w:-0} + ${clock_w:-0}) / 2 * (1 - 0.8 * ${blob:-0})) | fabs <= 1" true
+check "...half-way: moving up, the top edge leads" ui_field_is '.panelWindow.transition | ((.from.top - .at.top) / (.from.top - .to.top)) > ((.from.bottom - .at.bottom) / (.from.bottom - .to.bottom))' true
+check "...half-way: the top screen-edge tail melts into a rounded corner" ui_field_is ".panelWindow.transition.at | .cT < ${tail:-0} and .bT > 0" true
+check "...half-way: the tail into the bar below stays" ui_field_is ".panelWindow.transition.at.aB == ${tail:-0}" true
+check "...every sampled frame (early, half-way, late) is valid and on screen" ui_field_is "$frames_ok" true
+frame_at() { # progress name: frame shot once the transition passes progress
+  wait_for 5 ui_field_is ".panelWindow.transition.progress >= $1" true || return 1
+  frame_shot "$2" "$panel_crop"
+}
+# In flight, in the squeeze plateau (width nearly constant): one captured
+# row shows the panel colour inside the drawn shape and the wallpaper just
+# outside it, within both settled widths (so a full-width shape would fail).
+in_flight() {
+  local j y w gap row inside outside
+  j=$(hf --json ui inspect) || return 1
+  echo "$j" | jq -e '.panelWindow.transition | .mode == "switch" and .progress >= 0.3 and .progress <= 0.7' >/dev/null || return 1
+  y=$(echo "$j" | jq -r '.panelWindow.drawn | (.top + .bottom) / 2 | floor')
+  w=$(echo "$j" | jq -r '.panelWindow.drawn.w | floor')
+  gap=$(echo "$j" | jq -r '.panelWindow.transition | ([.from.w, .to.w] | min) - .now.w | floor')
+  echo "y=$y drawn w=$w gap to the narrower settled width=$gap"
+  [ "$gap" -ge 24 ] || return 1
+  row=$(mktemp)
+  grim -s 1 -g "$bx,$y $((w + gap / 2 + 1))x1" "$row" || return 1 # logical pixels
+  inside=$(magick "$row" -format '%[hex:p{4,0}]' info: | cut -c1-6)
+  outside=$(magick "$row" -format "%[hex:p{$((w + gap / 2)),0}]" info: | cut -c1-6)
+  rm -f "$row"
+  echo "inside $inside outside $outside"
+  [ "${inside^^}" = 305020 ] && [ "${outside^^}" = "${wallpaper^^}" ]
+}
+frame_at 0.1 07f1-switch-up-early
+check "...in flight: painted narrower than either settled panel" wait_for 5 in_flight
+frame_at 0.45 07f-switch-up-midway
+frame_at 0.9 07f2-switch-up-late
+check "...settles on the clock panel alone" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "clock" and (.bars[0].panels | length) == 1' true
+hf panel open kit >/dev/null || true
+check "switch back clock -> kit: moving down, the bottom edge leads" ui_field_is '.panelWindow.transition | .mode == "switch" and ((.from.bottom - .at.bottom) / (.from.bottom - .to.bottom)) > ((.from.top - .at.top) / (.from.top - .to.top))' true
+check "...every sampled frame is valid; the bar tail can't grow above the screen" ui_field_is "$frames_ok" true
+frame_at 0.1 07g1-switch-down-early
+frame_at 0.45 07g-switch-down-midway
+frame_at 0.9 07g2-switch-down-late
+check "...settles on the kit" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "kit" and (.bars[0].panels | length) == 1' true
+# Retarget A -> B -> C while A's content is still visible: B (not visible
+# yet) goes at once; A keeps fading from where it was; C is the survivor.
+hf panel open clock >/dev/null || true
+# Retarget once the kit content has started fading (it is gone at p 0.35).
+check "...kit -> clock under way" wait_for 5 ui_field_is '.panelWindow.transition | .mode == "switch" and .progress > 0.05' true
+hf panel open network >/dev/null || true
+check "retarget kit -> clock -> network: the clock opening is gone at once" ui_field_is '[.bars[0].panels[] | .key | split("#")[0]] | sort | join(",")' kit,network
+check "...(setup: retargeted while the kit content was visible, 0.05 < p < 0.35)" ui_field_is '.panelWindow.transition.retarget.progress | . > 0.05 and . < 0.35' true
+check "...the kit content keeps fading from where it was (no reset)" ui_field_is '.bars[0].panels[] | select(.key | startswith("kit")) | .fadeFrom > 0 and .fadeFrom < 1 and .opacity <= .fadeFrom' true
+check "...the shape continues from where it was" ui_field_is '.panelWindow.transition | [.from.top - .retarget.recomputed.top, .from.bottom - .retarget.recomputed.bottom, .from.w - .retarget.recomputed.w] | map(fabs) | max <= 1' true
+check "...then only network remains, settled, current" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "network" and (.bars[0].panels | map(.gen)) == [.panel.gen]' true
 key Escape || true
 check "...and it still takes the keyboard (Escape closes it)" wait_for 5 ui_field_is .panel null
 check "...and leaves" wait_for 5 ui_field_is '.bars[0].panelCount' 0
 check "...and the bar gives the keyboard back" ui_field_is '.bars[0].keyboardFocus' none
+check "...and goes back to the Top layer" ui_field_is '.bars[0].layer' top
+
+# Dismissed in the switch's content gap (old content gone at p 0.35, new
+# not yet in until 0.55): no opening is visible, but the shape still shrinks
+# away on the Overlay layer (above fullscreen windows).
+hf panel open kit >/dev/null || true
+check "kit open again" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "kit"' true
+hf panel open clock >/dev/null || true
+check "...switching to the clock, in the content gap" wait_for 5 ui_field_is '.panelWindow.transition | .mode == "switch" and .progress > 0.37 and .progress < 0.5' true
+key Escape || true
+check "Escape in the gap closes it" wait_for 5 ui_field_is .panel null
+check "...(setup: dismissed inside the gap)" ui_field_is '.bars[0].transition | .mode == "close" and .retarget.progress > 0.35 and .retarget.progress < 0.55' true
+check "...the keyboard is released at once" ui_field_is '.bars[0].keyboardFocus' none
+check "...but the shrinking shape stays on the Overlay layer" ui_field_is '.bars[0] | .layer == "overlay" and .shapes == 1' true
+check "...and goes back to Top once it is gone" wait_for 10 ui_field_is '.bars[0] | .layer == "top" and .shapes == 0' true
 
 click $clock_button_x $clock_button_y || true
 check "click on the clock opens its panel" wait_for 5 ui_field_is .panel.name clock
@@ -446,6 +542,85 @@ check "panel reopens after bar show" wait_for 5 ui_field_is .panel.name clock
 hf panel close >/dev/null || true
 check "panel close closes any panel" wait_for 5 ui_field_is .panel null
 
+# --- Bluetooth and network buttons (bottom group) ---------------------------
+# Temporarily spaced apart: the bluetooth panel comes out of the bottom
+# corner (bottom edge), the network panel is a middle one. Without BlueZ
+# (no system bus in the e2e session) Bluetooth reports no adapter; the
+# network status needs the backend service that isn't there yet.
+fg=$(hf --json ui inspect | jq -r '.theme.fg // "" | ltrimstr("#")') || true
+button_xy() { # name -> centre "x y"
+  hf --json ui inspect | jq -r "(.bars[0].buttons.$1 // {x: 0, y: 0, width: 0, height: 0}) | \"\\(.x + .width / 2 | floor) \\(.y + .height / 2 | floor)\""
+}
+button_y() { button_xy "$1" | cut -d' ' -f2; }
+check "bottom group: bluetooth at the bottom of the bar" wait_for 5 ui_field_is '.bars[0] | (.buttons.bluetooth.y + .buttons.bluetooth.height) == (.height - 4)' true
+# The gap only fits on a tall output (at scale 2 the 720 px output is 360
+# logical px, and the gap gives way to the workspaces).
+roomy=$((logical_height >= 600))
+if [ "$roomy" = 1 ]; then
+  check "...network above it, spaced apart (temporary)" ui_field_is '.bars[0].buttons | .bluetooth.y - (.network.y + .network.height) >= 100' true
+fi
+check "...network above it" ui_field_is '.bars[0].buttons | .network.y + .network.height <= .bluetooth.y - 4' true
+check "...and below the workspaces" ui_field_is '.bars[0] | .buttons.network.y >= ([.workspaces[].bottom] | max)' true
+check "symbolic icons: bluetooth drawn in the foreground colour" wait_for 5 pixel_xy_is "$(button_xy bluetooth)" "$fg"
+check "symbolic icons: network drawn in the foreground colour" pixel_xy_is "$(button_xy network)" "$fg"
+icon_corner() { # name -> "x y" inside the icon's transparent margin
+  button_xy "$1" | awk '{ print $1 - 6, $2 - 6 }'
+}
+check "...and its transparent parts stay transparent" pixel_xy_is "$(icon_corner network)" 305020
+check "...themed icons found, so no text fallback" ui_field_is '.bars[0].buttons | [.network, .bluetooth] | map("\(.iconLoaded)/\(.fallbackShown)") | join(" ")' 'true/false true/false'
+check "bluetooth without an adapter: unavailable icon and tooltip" ui_field_is '.bars[0].buttons.bluetooth | "\(.icon) \(.tooltip)"' 'bluetooth-disabled-symbolic Bluetooth unavailable'
+check "...and no connected count" ui_field_is '.bars[0].buttons.bluetooth.label' ''
+check "network status not available yet: neutral icon and tooltip" ui_field_is '.bars[0].buttons.network | "\(.icon) \(.tooltip)"' 'network-wireless-symbolic Network status unavailable'
+# shellcheck disable=SC2046 # "x y"
+hover $(button_xy network) 2 || true
+check "hovering a bottom button reaches it and sets its tooltip to show" wait_for 5 ui_field_is '.bars[0].buttons.network.tooltipShown' true
+wait "$hover_pid" 2>/dev/null || true
+
+# shellcheck disable=SC2046 # "x y"
+click $(button_xy bluetooth) || true
+check "click on bluetooth opens its panel" wait_for 5 ui_field_is .panel.name bluetooth
+check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
+check "bluetooth panel sits at the bottom screen edge" ui_field_is .panelWindow.edge bottom
+check "...subtitle says the adapter is unavailable" ui_field_is .panelContent.subtitle 'Adapter unavailable'
+check "...and so does the device list (no fake empty list)" ui_field_is .panelContent.devices 'Bluetooth is not available'
+cw=$(pw contentWidth) || true
+pt=$(pw contentTop) || true
+lh=$(hf --json ui inspect | jq -r '.bars[0].height') || true
+check "bottom-right tail joins the bottom screen edge" pixel_is $((bx + cw + 2)) $((lh - 2)) 305020
+check "...curving away from it" pixel_is $((bx + cw + 2)) $((lh - tail + 2)) "$wallpaper"
+check "top-left tail joins the bar" pixel_is $((bx + 2)) $((pt - 2)) 305020
+check "...curving away from it" pixel_is $((bx + tail - 2)) $((pt - 2)) "$wallpaper"
+check "top outer corner is rounded" pixel_is $((bx + cw - 2)) $((pt + 2)) "$wallpaper"
+check "blur region: tails into the bar above and the bottom edge" ui_field_is '[.panelWindow.blurParts.tails | to_entries[] | select(.value.square.width > 0) | .key] | join(",")' 0,3
+check "active bluetooth button: marker in the primary colour" pixel_is 1 "$(button_y bluetooth)" ff8800
+check "...icon in the primary colour" pixel_xy_is "$(button_xy bluetooth)" ff8800
+bt_gen=$(hf --json ui inspect | jq -r .panel.gen) || true
+snapshot 07d-bluetooth-panel "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, 360 * s, (h - 360) * s }')"
+
+# shellcheck disable=SC2046 # "x y"
+click $(button_xy network) || true
+check "one click on network switches to its panel" wait_for 5 ui_field_is .panel.name network
+check "...a new opening" ui_field_is ".panel.gen > ${bt_gen:-1e9}" true
+check "...which settles after the bluetooth panel has left" wait_for 5 ui_field_is '.panelWindow.settled and (.bars[0].panels | length) == 1' true
+if [ "$roomy" = 1 ]; then
+  check "network panel is a middle panel" ui_field_is .panelWindow.edge none
+fi
+check "...centred on its button" ui_field_is "(.panelWindow.anchorY - $(button_y network)) | fabs <= 1" true
+check "...saying the status isn't available yet" ui_field_is .panelContent.empty "Network status isn't available yet"
+check "marker moved to the network button" pixel_is 1 "$(button_y network)" ff8800
+check "...and left the bluetooth button" pixel_is 1 "$(button_y bluetooth)" 305020
+check "bluetooth icon back in the foreground colour" pixel_xy_is "$(button_xy bluetooth)" "$fg"
+snapshot 07e-network-panel "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, 360 * s, (h - 360) * s }')"
+
+# shellcheck disable=SC2046 # "x y"
+click $(button_xy bluetooth) || true
+check "and back: one click on bluetooth switches again" wait_for 5 ui_field_is .panel.name bluetooth
+check "...and settles at the bottom edge" wait_for 5 ui_field_is '.panelWindow.settled and .panelWindow.edge == "bottom"' true
+# shellcheck disable=SC2046 # "x y"
+click $(button_xy bluetooth) || true
+check "clicking the active button closes its panel" wait_for 5 ui_field_is .panel null
+check "...and it leaves the bar" wait_for 5 ui_field_is '.bars[0].panelCount' 0
+
 # --- Second output (hotplug) -------------------------------------------------
 # A compact second output: the panel must fit (and scroll) on it.
 e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
@@ -469,6 +644,10 @@ check "absolute icon path with # and % loads" wait_for 5 ui_field_is '.bars[1].a
 check "apps scroll when they don't fit" ui_field_is '.bars[1].appsRegion.scrollable' true
 check "...ending above the workspaces" ui_field_is '(.bars[1].appsRegion.bottom // 1e9) <= ([.bars[1].workspaces[].top] | min)' true
 check "the last pill stays on screen" ui_field_is '([.bars[1].workspaces[].bottom // 1e9] | max) <= (.bars[1].height // 0)' true
+# The bottom group (bluetooth, network) gives way on an output too short for
+# it: the apps and workspaces keep their layout, nothing covers a pill.
+check "...the apps keep at least one row" ui_field_is '(.bars[1].apps | map(.bottom) | min) <= .bars[1].appsRegion.bottom' true
+check "...and no bottom button covers a workspace pill" ui_field_is '.bars[1] | ([.buttons.network, .buttons.bluetooth] | map(select(.visible != false) | .y) | min // 1e9) >= ([.workspaces[].bottom] | max)' true
 snap_output=HEADLESS-2 snapshot 07b-short-output-many-apps "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 64 * s, 300 }')"
 check "primary stays on the first output" ui_field_is .primaryOutput HEADLESS-1
 write_config 305020 ff8800 1.0 '[outputs]
@@ -490,6 +669,9 @@ check "...curving away from it" pixel_is $((h2 + bx + cw2 + 2)) $((tail - 2)) "$
 check "full height: bottom-right tail joins the bottom edge" pixel_is $((h2 + bx + cw2 + 2)) $((sh2 - 2)) 305020
 check "...curving away from it" pixel_is $((h2 + bx + cw2 + 2)) $((sh2 - tail + 2)) "$wallpaper"
 snap_output=HEADLESS-2 snapshot 07c-full-height-panel "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 440 * s, 300 }')"
+hf panel open kit --output HEADLESS-2 >/dev/null || true
+check "compact output: switch clock -> kit, every sampled frame valid and on screen" ui_field_is ".panelWindow.transition.mode == \"switch\" and ($frames_ok)" true
+check "...settles on the kit" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "kit"' true
 click $desktop_x $desktop_y || true
 check "click on another output closes the panel" wait_for 5 ui_field_is .panel null
 hf bar hide --output HEADLESS-1 >/dev/null || true
@@ -540,6 +722,7 @@ check "no QML binding/type errors in the UI log" qml_errors
 # --- Summary ----------------------------------------------------------------
 echo "$pass passed, $fail failed"
 if [ -n "$snap_dir" ]; then
+  frame_details || true
   snapshot_overview || true
   echo "screenshots: $snap_dir (overview.png; previous run: $snap_dir-prev)"
 fi

@@ -35,7 +35,7 @@ PanelWindow {
         item: strip
 
         RectRegion {
-            rect: panelHost.panel?.inputRect ?? null
+            rect: panelHost.inputRect
         }
     }
     // Background blur (ext-background-effect, e.g. niri >= 26.04): the strip
@@ -44,7 +44,7 @@ PanelWindow {
     BackgroundEffect.blurRegion: Region {
         id: blur
 
-        readonly property var parts: panelHost.drawnPanel?.blurParts ?? null
+        readonly property var parts: panelHost.blurParts
 
         RectRegion {
             rect: blur.parts?.tails[0].square ?? null
@@ -86,8 +86,8 @@ PanelWindow {
             rect: blur.parts?.panel ?? null
             topLeftRadius: 0
             bottomLeftRadius: 0
-            topRightRadius: panelHost.drawnPanel?.atTop ? 0 : (blur.parts?.radius ?? 0)
-            bottomRightRadius: panelHost.drawnPanel?.atBottom ? 0 : (blur.parts?.radius ?? 0)
+            topRightRadius: blur.parts?.topRightRadius ?? 0
+            bottomRightRadius: blur.parts?.bottomRightRadius ?? 0
         }
         // Mid-slide, the panel parts overlap the strip (blurred anyway) and
         // the compositor clips anything left of the surface.
@@ -96,13 +96,22 @@ PanelWindow {
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
     WlrLayershell.namespace: "hf-shell-bar"
-    // Overlay while a panel is drawn, so it shows (and gets the keyboard)
+    // Overlay while a panel is drawn (or still fading out), so it shows (and gets the keyboard)
     // above a fullscreen window too; Top otherwise.
-    WlrLayershell.layer: panelHost.panelCount > 0 ? WlrLayer.Overlay : WlrLayer.Top
+    WlrLayershell.layer: panelHost.active ? WlrLayer.Overlay : WlrLayer.Top
     // Keyboard only while a panel is open here (Escape closes it). Exclusive,
     // not on-demand: niri gives an on-demand surface focus only on a click.
     // Don't also bind `focusable`: it writes keyboardFocus (OnDemand/None).
     WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // Height of the bottom group without its temporary gap; the apps and
+    // workspaces leave room for it. On an output too short for the group
+    // and one row of apps it is left out, so it never covers a workspace
+    // pill and the apps/workspaces keep their layout.
+    readonly property real bottomGroupHeight: bluetoothButton.height + 4 + networkButton.height
+    readonly property bool bottomGroupShown: bar.height - workspaceApps.y - 4 - workspaces.height - 4 - bottomGroupHeight - 4 >= Theme.buttonHeight
+    readonly property real bottomGroupTop: bottomGroupShown ? bar.height - 4 - bottomGroupHeight : bar.height
+    readonly property real bottomGroupGap: 200
 
     Rectangle {
         id: strip
@@ -125,7 +134,7 @@ PanelWindow {
 
             anchors.horizontalCenter: parent.horizontalCenter
             y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
-            maxHeight: bar.height - y - 4 - workspaces.height
+            maxHeight: bar.height - y - 4 - workspaces.height - (bar.bottomGroupShown ? 4 + bar.bottomGroupHeight : 0)
             output: bar.modelData?.name ?? ""
         }
 
@@ -135,7 +144,31 @@ PanelWindow {
             id: workspaces
 
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.max(workspaceApps.y + workspaceApps.height + 4, (bar.height - height) / 2)
+            y: Math.max(workspaceApps.y + workspaceApps.height + 4, Math.min((bar.height - height) / 2, bar.bottomGroupTop - 4 - height))
+            output: bar.modelData?.name ?? ""
+        }
+
+        // Bottom group, bottom-up: bluetooth, network.
+        BluetoothButton {
+            id: bluetoothButton
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: bar.height - 4 - height
+            visible: bar.bottomGroupShown
+            output: bar.modelData?.name ?? ""
+        }
+
+        // TEMPORARY gap (up to bottomGroupGap) above bluetooth, so its
+        // panel comes out of the bottom corner and this one's is a middle
+        // panel while panel switching is tried out; never over the workspaces.
+        NetworkButton {
+            id: networkButton
+
+            readonly property real lowest: bluetoothButton.y - 4 - height
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: Math.min(lowest, Math.max(lowest - bar.bottomGroupGap, workspaces.y + workspaces.height + 4))
+            visible: bar.bottomGroupShown
             output: bar.modelData?.name ?? ""
         }
     }
@@ -146,6 +179,12 @@ PanelWindow {
         workspaces: workspaces,
         apps: workspaceApps,
         panels: panelHost,
+        buttons: () => ({
+                clock: clockButton.geometry(),
+                network: networkButton.inspect(),
+                bluetooth: bluetoothButton.inspect()
+            }),
+        layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
         keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus)
     }
     Component.onDestruction: {
@@ -160,7 +199,9 @@ PanelWindow {
         height: bar.height
         screen: bar.modelData
         buttons: ({
-                clock: clockButton
+                clock: clockButton,
+                network: networkButton,
+                bluetooth: bluetoothButton
             })
     }
 }

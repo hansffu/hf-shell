@@ -81,7 +81,8 @@ make layout decisions.
 ## QML conventions
 
 - Root-relative imports: `import qs.services`, `import qs.theme`, `import qs.bar`.
-  Directories group by feature (`bar/`, `panels/`, later `launcher/`, …);
+  Directories group by feature (`bar/`, `panels/`, later `launcher/`, …),
+  `widgets/` holds shared controls;
   `services/` holds singletons that bridge to the backend or wrap Quickshell
   services; `theme/Theme.qml` is the only source of colours and metrics.
 - Singletons: `pragma Singleton` + `Singleton { }` (Quickshell registers them
@@ -95,7 +96,12 @@ make layout decisions.
   identify screens by `ShellScreen.name` (the connector, e.g. `DP-1`).
 - Closed panels should not exist: use `Loader { active: … }` / `LazyLoader`,
   or `Variants` keyed by an opening (see below).
-- Bar buttons use `bar/BarButton.qml` (hover/active styling, Theme metrics).
+- Bar buttons use `bar/BarButton.qml` (hover/active styling, `tooltip`,
+  Theme metrics; `geometry()` for `ui inspect` `bars[].buttons`).
+- Symbolic icons use `widgets/SymbolicIcon.qml` (theme icon as an alpha mask
+  over a Theme colour, so it matches the palette exactly); the e2e `HfTest`
+  theme's symbolic icons are solid `#ff00ff`, so pixel checks see the
+  recolouring.
 - Panels (`panels/`): `PanelState` (singleton) holds the one open panel
   `{name, output, gen}`; `PanelHost` (one per bar) draws it **inside the
   bar's own layer surface**: niri computes blur/xray per surface, so a
@@ -109,6 +115,10 @@ make layout decisions.
   clickable; a hole where the panel takes input). Shape: square on the bar
   side, `Theme.panelRadius` outer corners, concave `Theme.panelTail` tails
   into the bar or the screen edge it touches; centred on its bar button.
+  One shape per bar (`panels/PanelGeometry.js` canonical geometry, drawn
+  and animated by `PanelHost`): open grows out of the button, close shrinks
+  back, switching morphs it (`Theme.panelBlob*`); content per opening fades
+  inside it. `ui inspect` `panelWindow.transition` / `drawn` expose it.
   The e2e-only `kit` panel (`HF_SHELL_E2E_KIT_PANEL`) exercises the framework
   without a real consumer. Panels are created per opening (`gen`), so content
   state resets on every open and an old one can only `dismiss(gen)` its own
