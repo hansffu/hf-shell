@@ -6,6 +6,8 @@ Quickshell does not provide; the same Rust binary is the **CLI**. The old
 AGS/Astal implementation is on `main` / tag `ags-final` for reference only —
 do not port it line by line. The migration backlog is `TODO.org`; keep it
 updated (tick items, add discovered edge cases) as part of every change.
+Words for UI parts and internals are defined in `GLOSSARY.org`; use them
+consistently and add new ones there.
 
 ## Processes
 

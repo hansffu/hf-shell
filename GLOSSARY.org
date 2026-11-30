@@ -1,0 +1,57 @@
+#+title: hf-shell glossary
+#+startup: overview
+
+High-level words for describing features. Each entry says what the word
+means for the user, or what it implies for the implementation. Details
+live in AGENTS.md and the code.
+
+* UX terms
+
+- Bar :: The vertical strip on the left edge of every screen. Holds bar
+  buttons, workspaces and workspace apps.
+- Bar button :: Something clickable on the bar, with hover styling and an
+  optional tooltip. Usually opens a panel; the active one is highlighted.
+- Panel :: What opens from a bar button: one surface with the bar that grows
+  out of its button. Its shape follows from where it ends up (it joins the
+  screen edge when it reaches it). One panel is open at a time; Escape or an
+  outside click closes it; clicking another bar button switches to that
+  panel.
+- Section :: A titled group inside a panel (e.g. "Devices").
+- Control :: A reusable interactive element inside panels: switch, slider,
+  dropdown, list row, button.
+- Empty state :: What a section shows instead of an empty or unavailable
+  list.
+- Tooltip :: Short text shown while hovering a bar item.
+- Workspaces :: The niri workspaces of a screen, as pills on the bar.
+- Workspace apps :: The windows of the active workspace, as icons on the bar.
+- Primary screen :: The screen used when nothing says which (keybindings,
+  CLI).
+- Switch animation (blob) :: How one open panel turns into another when
+  switching.
+
+* Technical terms
+
+- Backend service :: Implementation in Rust (a service owning its state),
+  plus the wiring to Quickshell: a state topic or method in the protocol,
+  handling in =Backend.qml=, and tests at the Rust and e2e level.
+- Quickshell service :: Data from a Quickshell built-in (Bluetooth,
+  PipeWire, UPower, …) wrapped in a QML singleton in =qml/services/=. No
+  Rust.
+- UI state :: Transient state kept in QML only (what is open, hover,
+  selections). Lost on UI restart.
+- Persisted state :: Remembered across restarts; owned by the backend
+  (state file), changed by the UI through an event.
+- Config option :: A setting in =config.toml=: parsing and rules in Rust
+  with tests, pushed to the UI, documented in the README.
+- CLI command :: =hf-shell <command>=: protocol method, handler (backend or
+  UI), clap subcommand, README table, test.
+- Theme :: Colours and metrics. All styling comes from =Theme.qml=; colours
+  originate in the config.
+- E2E test :: A step in the headless scenario: drive the shell, assert
+  through =ui inspect= and pixels, take snapshots.
+- Snapshot :: A screenshot from the e2e scenario, at scale 1 and 2, read
+  to check what is drawn.
+- Fixture :: Fake data for tests (fake niri, test icons, test panel, mocked
+  D-Bus services).
+- Manual check :: Something the e2e compositor can't show (real niri blur,
+  layer rules, real devices); verified by the user in their session.
