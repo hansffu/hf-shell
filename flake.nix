@@ -43,6 +43,10 @@
           # them at runtime. No wrapper script, so the process tree stays
           # hf-shell → quickshell.
           env.HF_SHELL_DEFAULT_QUICKSHELL = lib.getExe quickshell;
+          # PipeWire's CLI tools for device profiles (services/audio_devices.rs):
+          # niri's PATH may not have them. HF_SHELL_PW_DUMP/_CLI override.
+          env.HF_SHELL_DEFAULT_PW_DUMP = "${pkgs.pipewire}/bin/pw-dump";
+          env.HF_SHELL_DEFAULT_PW_CLI = "${pkgs.pipewire}/bin/pw-cli";
           env.HF_SHELL_FALLBACK_DATA_DIRS = fallbackDataDirs;
           preBuild = ''
             export HF_SHELL_DEFAULT_QML_DIR="$out/share/hf-shell/qml"
@@ -116,6 +120,10 @@
           # Quickshell D-Bus integrations.
           (python3.withPackages (ps: [ ps.python-dbusmock ]))
           dbus # dbus-daemon for the private bus
+          # A private PipeWire graph (null sinks/sources) for
+          # Quickshell.Services.Pipewire; WirePlumber picks the defaults.
+          pipewire
+          wireplumber
           git
         ];
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";

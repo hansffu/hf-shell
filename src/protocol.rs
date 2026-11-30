@@ -41,6 +41,10 @@ pub mod method {
     pub const NIRI_FOCUS_WORKSPACE: &str = "niri.focus_workspace";
     /// UI → backend notification. Params: `{ "id": window id }`.
     pub const NIRI_FOCUS_WINDOW: &str = "niri.focus_window";
+    /// UI → backend notification. Params: `{ "device": PipeWire device id,
+    /// "index": profile index }`; ignored unless it is an available,
+    /// inactive profile of a known device.
+    pub const AUDIO_SET_PROFILE: &str = "audio.set_profile";
 
     // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
     pub const STATE_THEME: &str = "state.theme";
@@ -54,6 +58,11 @@ pub mod method {
     /// "app_id", "title", "focused" }] } }`: windows of each output's active
     /// workspace, in layout order.
     pub const STATE_NIRI_APPS: &str = "state.niri.apps";
+    /// `{ "connected": bool, "devices": [{ "id", "name", "description",
+    /// "bluez_address": string|null, "active": index|null, "profiles":
+    /// [{ "index", "label", "available" }], "headset_profiles": [..] }] }`:
+    /// PipeWire audio devices and their profiles (Quickshell has nodes only).
+    pub const STATE_AUDIO_DEVICES: &str = "state.audio.devices";
 
     /// backend → UI notification (an event, not state): a niri event that
     /// closes an open panel (window opened, window focused, workspace

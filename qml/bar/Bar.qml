@@ -168,6 +168,12 @@ PanelWindow {
                 output: bar.modelData?.name ?? ""
             }
 
+            SoundButton {
+                id: soundButton
+
+                output: bar.modelData?.name ?? ""
+            }
+
             PowerButton {
                 id: powerButton
             }
@@ -184,6 +190,7 @@ PanelWindow {
                 clock: clockButton.geometry(),
                 network: networkButton.inspect(),
                 bluetooth: bluetoothButton.inspect(),
+                sound: soundButton.inspect(),
                 power: powerButton.inspect()
             }),
         layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
@@ -203,7 +210,8 @@ PanelWindow {
         buttons: ({
                 clock: clockButton,
                 network: networkButton,
-                bluetooth: bluetoothButton
+                bluetooth: bluetoothButton,
+                sound: soundButton
             })
     }
 }

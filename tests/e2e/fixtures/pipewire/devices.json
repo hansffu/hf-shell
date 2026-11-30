@@ -1,0 +1,32 @@
+[
+  {
+    "id": 9001, "type": "PipeWire:Interface:Device",
+    "info": {
+      "props": { "media.class": "Audio/Device", "device.name": "alsa_card.hf_test", "device.description": "HF Test Card" },
+      "params": {
+        "EnumProfile": [
+          { "index": 0, "name": "off", "description": "Off", "available": "yes", "priority": 0 },
+          { "index": 1, "name": "output:analog-stereo", "description": "Analog Stereo Output", "available": "yes", "priority": 6500 },
+          { "index": 2, "name": "output:hdmi-stereo", "description": "Digital Stereo (HDMI) Output", "available": "no", "priority": 5900 },
+          { "index": 3, "name": "output:analog-stereo+input:analog-stereo", "description": "Analog Stereo Duplex", "available": "yes", "priority": 6565 }
+        ],
+        "Profile": [{ "index": 1 }]
+      }
+    }
+  },
+  {
+    "id": 9002, "type": "PipeWire:Interface:Device",
+    "info": {
+      "props": { "media.class": "Audio/Device", "device.name": "bluez_card.11_22_33_44_55_01", "device.description": "WH-1000XM4", "api.bluez5.address": "11:22:33:44:55:01" },
+      "params": {
+        "EnumProfile": [
+          { "index": 0, "name": "off", "description": "Off", "available": "yes", "priority": 0 },
+          { "index": 1, "name": "a2dp-sink", "description": "High Fidelity Playback (A2DP Sink)", "available": "yes", "priority": 40 },
+          { "index": 2, "name": "headset-head-unit", "description": "Headset Head Unit (HSP/HFP)", "available": "yes", "priority": 30 },
+          { "index": 3, "name": "headset-head-unit-cvsd", "description": "Headset Head Unit (HSP/HFP, codec CVSD)", "available": "no", "priority": 20 }
+        ],
+        "Profile": [{ "index": 1 }]
+      }
+    }
+  }
+]

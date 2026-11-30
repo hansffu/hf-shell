@@ -2,6 +2,8 @@
 
 Usage: vnc-click.py SOCKET X Y [X Y ...]   (physical pixels of the output)
        vnc-click.py --hover SECONDS SOCKET X Y   (move there, stay, no click)
+       vnc-click.py --scroll up|down SOCKET X Y  (one wheel step there)
+       vnc-click.py --drag SOCKET X1 Y1 X2 Y2    (press, move, release)
 
 Headless sway has no input devices. One-shot tools (wlrctl) create a virtual
 pointer, click and destroy it before the client has bound wl_pointer, so
@@ -18,10 +20,17 @@ import time
 
 def main() -> None:
     args = sys.argv[1:]
-    hover = None
+    hover = scroll = None
+    drag = False
     if args[:1] == ["--hover"]:
         hover = float(args[1])
         args = args[2:]
+    elif args[:1] == ["--scroll"]:
+        scroll = {"up": 8, "down": 16}[args[1]]  # RFB buttons 4 / 5
+        args = args[2:]
+    elif args[:1] == ["--drag"]:
+        drag = True
+        args = args[1:]
     path = args[0]
     coords = [int(c) for c in args[1:]]
     if not coords or len(coords) % 2:
@@ -59,6 +68,28 @@ def main() -> None:
     if hover is not None:
         pointer(0, coords[0], coords[1])
         time.sleep(hover)
+        s.close()
+        return
+    if scroll is not None:
+        pointer(0, coords[0], coords[1])
+        time.sleep(0.1)
+        pointer(scroll, coords[0], coords[1])
+        time.sleep(0.05)
+        pointer(0, coords[0], coords[1])
+        time.sleep(0.2)
+        s.close()
+        return
+    if drag:
+        (x1, y1), (x2, y2) = coords[0:2], coords[2:4]
+        pointer(0, x1, y1)
+        time.sleep(0.1)
+        pointer(1, x1, y1)
+        time.sleep(0.05)
+        for i in range(1, 11):
+            pointer(1, x1 + (x2 - x1) * i // 10, y1 + (y2 - y1) * i // 10)
+            time.sleep(0.02)
+        pointer(0, x2, y2)
+        time.sleep(0.2)
         s.close()
         return
     for x, y in zip(coords[::2], coords[1::2]):

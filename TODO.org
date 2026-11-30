@@ -53,9 +53,9 @@ Depends: panel framework
 - [X] CLI default output = primary, validated against the UI's current screens (falls back to the first screen while the backend catches up after a hotplug)
 - [X] =hf-shell panel open|toggle NAME [--output]=, =panel close [NAME]= (wire method =ui.panel=); unknown panel/output or hidden bar → exit 1
 * TODO M1 leftovers (moved to their first consumer)
-- [ ] Dropdown/select component (AGS =Select.tsx=): don't fire on programmatic changes; defer model updates while open → M3 sound/settings
+- [X] Dropdown/select component (AGS =Select.tsx=): =widgets/Select= opens inline (the panel grows; scrolls itself into view), fires only on a user's different choice, keeps its options while open
 - [X] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible (M2: rule in =services/niri.rs=, =niri.dismiss_panels= event; "opened" = a new window id after the initial window list, not a title change)
-- [ ] Escape from nested popups (tray menus, dropdowns) closes them first → with those components
+- [ ] Escape from nested popups (tray menus, dropdowns) closes them first → dropdowns done (Select takes focus while open); tray menus with the tray
 - [ ] Settings-panel override of the primary output → M3 settings panel
 - [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes → M3/M4
 - [ ] Per-monitor widgets: notification button panel placement, screen toolkit pins → M4/M5 (workspaces, workspace apps: done in M2)
@@ -133,19 +133,29 @@ Design agreed with the user on a canvas (variants E "corner" + B2 "drawer").
 - [X] =SymbolicIcon.fallback=: short text in the same colour when the selected theme (and what it inherits) lacks the icon (bar buttons: "BT", "NET"); verified once with no themed icons and no fallback data dirs, dev-shell runtime only (no packaged smoke test)
 - [X] Bottom group gives way on outputs too short for it plus one row of apps (hidden; apps and workspaces keep their layout, nothing covers a pill); e2e on the compact output at scale 2
 - [X] =panels/EmptyState= (muted icon + text), =Panel.subtitle=, =BarButton.tooltip= (+ =geometry()= for =ui inspect= =bars[].buttons=)
-- [ ] Controls: Select (dropdown), Switch, Slider, ToggleButton, ListRow/ScrollList — each with its named M3 consumer
+- [X] Controls: Select (dropdown), Switch, Slider, ToggleButton (sound panel, bluetooth/network panels)
+- [ ] ListRow/ScrollList: not needed so far (rows are per-panel layouts; the network list is a ListView)
 ** DONE Clock popover                                                :preserve:
 Depends: M1 panel framework
 - [X] Click opens a calendar panel (AGS: plain =Gtk.Calendar=); done in M1 as the panel framework's first consumer (month navigation, today highlighted)
-** TODO Audio (Quickshell.Services.Pipewire)                         :preserve:
+** DONE Audio (Quickshell.Services.Pipewire)                         :preserve:
 Depends: M1
-- [ ] Bar: speaker icon (symbolic; muted icon when muted) + percent label; tooltip "Volume NN%" / "Muted NN%"
-- [ ] Scroll: ±5 %, clamped 0–150 %, skip changes < 0.005
-- [ ] Panel "Sound" / "Devices": Output and Input sections; header with icon, description, percent, mute toggle (danger tint when muted)
-- [ ] Device dropdown sorted by label, duplicate labels suffixed "(node name)"; "No devices" empty state; selecting sets default
-- [ ] Device profile dropdown: available profiles only, available-first then priority; hidden if ≤ 1 profile. Check Quickshell Pipewire exposes profiles — if not, backend (=pw-cli= / WirePlumber D-Bus) :infra:
-- [ ] Slider 0–1.5, step 0.01
-- [ ] =PwObjectTracker= for live volume/mute of default sink/source
+- [X] Bar: speaker icon (volume buckets; muted icon when muted or no output) + percent label; tooltip "Volume NN%" / "Muted NN%" / "No output device"
+- [X] Scroll: ±5 % per wheel notch (120 units of angle delta; touchpad deltas add up, natural scrolling turned back into the physical direction: user found raw per-event steps 5–10x too fast and reversed), clamped 0–150 %, skip changes < 0.005 (=BarButton.scrollable=)
+- [X] Panel "Sound" / "Devices": Output and Input sections; header with icon, description, percent, mute toggle (danger tint when muted)
+- [X] Device dropdown sorted by label, duplicate labels suffixed "(node name)"; "No devices" empty state; selecting sets the default (=Pipewire.preferredDefaultAudioSink/Source=); the default is always listed
+- [X] Device profile dropdown: Quickshell has no device profiles, so the backend (=services/audio_devices.rs=) follows =pw-dump --monitor= and sets profiles with =pw-cli set-param … Profile '{ index: N, save: true }'= (=state.audio.devices=, =audio.set_profile=); available profiles by priority (unit-tested AGS rule); hidden if ≤ 1 profile; nodes matched by =device.id=
+- [X] Slider 0–1.5, step 0.01 (=widgets/Slider=)
+- [X] =PwObjectTracker= for live volume/mute of the sinks/sources
+- [X] E2E: private PipeWire + WirePlumber (=fixtures/pipewire=, null sinks/sources), fake =pw-dump= / =pw-cli= for device profiles (=fake-pw-dump.sh=, =fake-pw-cli.sh=); wheel (VNC buttons 4/5), slider click and drag, mute, default switch, profile switch, Escape closes a dropdown first; snapshots 12c/12d
+- [ ] Virtual sources/sinks (=Audio/Source/Virtual=, e.g. filter chains) are untracked by Quickshell 0.3 (no audio object): shown, named, controls disabled. Revisit with a newer Quickshell
+- [ ] Wheel with a touchpad (small deltas, natural scrolling) is not covered in e2e (VNC sends notches only); manual check (user)
+- [ ] Manual check on real PipeWire (user): volume/mute, default switch, card profiles, headset profiles
+- [X] =pw-dump= / =pw-cli=: the package bakes in nixpkgs' PipeWire tools (=HF_SHELL_DEFAULT_PW_DUMP/_CLI=, like Quickshell), so niri's PATH doesn't matter; =HF_SHELL_PW_DUMP/_CLI= override (e2e fakes); dev builds use PATH. Not verified with =nix build= in the sandbox (no Nix there)
+- [X] Only Audio/Device objects are kept from =pw-dump --monitor= (removals: =info: null= or =props: null=, per pw-dump.c 1.6.9); other churn doesn't republish
+- [X] Profile requests run one at a time per device, the latest waiting one next, re-checked before it runs (same card by =device.name=, profile still offered); e2e: delayed first choice, rejected choice keeps PipeWire's active profile, a waiting choice whose profile went away is dropped
+- [X] Dropdown options are keyed (node id, device:profile) and resolved against live state; an open dropdown closes when its options change (hotplug, availability); one open at a time; unavailable headset profiles shown disabled, labels wrap
+- [ ] A profile round trip on a real device (set-param → monitor reports the new Profile) is unverified (manual check)
 ** DONE Power (Quickshell.Services.UPower)                           :preserve:
 - [X] Hidden without a present battery (=services/PowerStatus=: UPower's display device, type Battery and present)
 - [X] Icon (UPower's icon name) + percent; levels: charging; ≤10 % critical (danger text+bg); ≤20 % low (danger); ≤50 % medium (warning); else high
@@ -173,7 +183,7 @@ User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown
 - [X] Panel: subtitle (Known devices / Adapter powered off / Adapter unavailable); toolbar count, Power switch (disabled without adapter), manager launcher (first installed of blueman-manager, overskride, blueberry, gnome-control-center bluetooth, systemsettings kcm_bluetooth; =AppLauncher=)
 - [X] Devices: paired only, hidden when powered off; empty states (not available / powered off / no paired devices); row status Connecting…/Disconnecting…/Disconnected/Connected/"Connected, NN% battery"; Connect/Disconnect, one request at a time per row via the device state (Quickshell sets Connecting/Disconnecting synchronously and restores it on a D-Bus error); unnamed devices show their address; rfkill block: switch disabled, "Adapter blocked"/"Bluetooth is blocked (rfkill)", tooltip; connected count 0 while off or blocked
 - [X] E2E: python-dbusmock bluez5 template on the private bus (=tests/e2e/bt-mock.py=: adapters, devices, pair/connect, Battery1; syncs the template's Python attributes), started before the UI restart like the NM mock
-- [ ] Headset profile dropdown for connected devices (PipeWire device matched by =api.bluez5.address=; a2dp/handsfree/headset/hfp/hsp as Music:/Handsfree:, unavailable marked; disabled "No audio profile"): waits for the audio slice (PipeWire device profiles; maybe a backend piece) and a Select control
+- [X] Headset profile dropdown for connected devices (backend PipeWire device matched by =api.bluez5.address=; a2dp/handsfree/headset/hfp/hsp as Music:/Handsfree:, available first, unavailable marked and not applied; disabled "No audio profile" / "No headset profiles"); e2e snapshots 12e/12f
 - [ ] Connect/disconnect errors: QML gets no error detail; Quickshell 0.3 logs the D-Bus error and restores the state (AGS logged them too). A request BlueZ never answers leaves the row in Connecting… until BlueZ changes state
 - [ ] Adapter add/remove at runtime and BlueZ restart: not covered in e2e
 - [ ] Manual check on real BlueZ (user): list, connect/disconnect, battery, power, manager app

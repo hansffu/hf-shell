@@ -8,8 +8,8 @@ import qs.widgets
 
 // Bluetooth panel (Quickshell.Bluetooth): adapter state, power switch, a
 // Bluetooth manager launcher and the paired devices with connect/disconnect.
-// The headset profile picker (AGS) waits for the audio slice (PipeWire
-// device profiles).
+// Connected headsets get a profile dropdown (PipeWire device profiles from
+// the backend, matched by BlueZ address).
 Panel {
     id: root
 
@@ -72,7 +72,16 @@ Panel {
         for (let i = 0; i < devices.count; i++) {
             const row = devices.itemAt(i);
             if (row && row.visible)
-                rows.push({ name: BluetoothStatus.displayName(row.modelData), status: rowStatus(row.modelData), action: row.actionText, button: center(row.button) });
+                rows.push({
+                    name: BluetoothStatus.displayName(row.modelData),
+                    status: rowStatus(row.modelData),
+                    action: row.actionText,
+                    button: center(row.button),
+                    profile: row.modelData.connected ? Object.assign(row.profileSelect.inspect(), {
+                        target: center(row.profileSelect),
+                        optionTargets: row.profileSelect.open ? row.profileSelect.options.map((_, i) => center(row.profileSelect.optionItem(i))) : []
+                    }) : null
+                });
         }
         return {
             subtitle: subtitle,
@@ -155,16 +164,20 @@ Panel {
                 values: root.emptyText === "" ? BluetoothStatus.paired : []
             }
 
-            delegate: RowLayout {
+            delegate: ColumnLayout {
                 id: row
 
                 required property var modelData
                 property alias button: action
+                property alias profileSelect: profiles
                 readonly property string actionText: modelData.connected ? "Disconnect" : "Connect"
                 // Quickshell sets Connecting/Disconnecting as it sends the
                 // request and restores the state (logging the error) when it
                 // fails, so the state alone keeps it to one request at a time.
                 readonly property bool changing: modelData.state === BluetoothDeviceState.Connecting || modelData.state === BluetoothDeviceState.Disconnecting
+                // Its PipeWire device (backend: matched by BlueZ address).
+                readonly property var audioDevice: modelData.connected ? AudioStatus.bluetoothDevice(modelData.address) : null
+                readonly property var headsetProfiles: audioDevice?.headset_profiles ?? []
 
                 function run(): void {
                     if (changing)
@@ -176,44 +189,77 @@ Panel {
                 }
 
                 Layout.fillWidth: true
-                Layout.preferredHeight: 44
-                spacing: 10
+                spacing: 4
 
-                SymbolicIcon {
-                    name: row.modelData.connected ? "bluetooth-active-symbolic" : "bluetooth-symbolic"
-                    fallback: "BT"
-                    color: row.modelData.connected ? Theme.primary : Theme.muted
-                }
-
-                ColumnLayout {
+                RowLayout {
                     Layout.fillWidth: true
-                    spacing: 2
+                    Layout.preferredHeight: 44
+                    spacing: 10
 
-                    Text {
-                        Layout.fillWidth: true
-                        text: BluetoothStatus.displayName(row.modelData)
-                        color: Theme.fg
-                        font.pixelSize: Theme.fontSize
-                        font.bold: true
-                        elide: Text.ElideRight
+                    SymbolicIcon {
+                        name: row.modelData.connected ? "bluetooth-active-symbolic" : "bluetooth-symbolic"
+                        fallback: "BT"
+                        color: row.modelData.connected ? Theme.primary : Theme.muted
                     }
 
-                    Text {
+                    ColumnLayout {
                         Layout.fillWidth: true
-                        text: root.rowStatus(row.modelData)
-                        color: row.modelData.connected ? Theme.primary : Theme.muted
-                        font.pixelSize: Theme.fontSize - 1
-                        elide: Text.ElideRight
+                        spacing: 2
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: BluetoothStatus.displayName(row.modelData)
+                            color: Theme.fg
+                            font.pixelSize: Theme.fontSize
+                            font.bold: true
+                            elide: Text.ElideRight
+                        }
+
+                        Text {
+                            Layout.fillWidth: true
+                            text: root.rowStatus(row.modelData)
+                            color: row.modelData.connected ? Theme.primary : Theme.muted
+                            font.pixelSize: Theme.fontSize - 1
+                            elide: Text.ElideRight
+                        }
+                    }
+
+                    Button {
+                        id: action
+
+                        text: row.actionText
+                        accent: text === "Connect"
+                        enabled: !row.changing
+                        onClicked: row.run()
                     }
                 }
 
-                Button {
-                    id: action
+                // Headset profile (AGS): connected devices only; disabled
+                // without a PipeWire device or headset profiles.
+                ColumnLayout {
+                    visible: row.modelData.connected
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 26
+                    spacing: 4
 
-                    text: row.actionText
-                    accent: text === "Connect"
-                    enabled: !row.changing
-                    onClicked: row.run()
+                    Text {
+                        text: "Headset profile"
+                        color: Theme.muted
+                        font.pixelSize: Theme.fontSize - 1
+                    }
+
+                    // Keyed by device and profile (see SoundPanel);
+                    // unavailable profiles are shown disabled.
+                    Select {
+                        id: profiles
+
+                        Layout.fillWidth: true
+                        enabled: row.headsetProfiles.length > 0
+                        model: row.headsetProfiles.map(profile => ({ key: row.audioDevice.id + ":" + profile.index, label: profile.label, enabled: profile.available }))
+                        currentKey: row.audioDevice ? row.audioDevice.id + ":" + row.audioDevice.active : null
+                        placeholder: row.audioDevice ? "No headset profiles" : "No audio profile"
+                        onActivated: key => AudioStatus.setProfileByKey(key)
+                    }
                 }
             }
         }

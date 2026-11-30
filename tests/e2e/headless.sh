@@ -171,6 +171,9 @@ export PATH="$work/bin:$PATH"
 launched=$out/launched.log
 printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\n' "$launched" >"$work/bin/gnome-control-center"
 chmod +x "$work/bin/gnome-control-center"
+# PipeWire device profiles come from (fake) pw-dump, empty until the audio
+# section; PipeWire itself appears before the UI restart.
+pw_fakes_install
 e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
@@ -561,8 +564,14 @@ button_xy() { # name -> centre "x y"
   hf --json ui inspect | jq -r "(.bars[0].buttons.$1 // {x: 0, y: 0, width: 0, height: 0}) | \"\\(.x + .width / 2 | floor) \\(.y + .height / 2 | floor)\""
 }
 button_y() { button_xy "$1" | cut -d' ' -f2; }
-check "bottom group: bluetooth at the bottom of the bar" wait_for 5 ui_field_is '.bars[0] | (.buttons.bluetooth.y + .buttons.bluetooth.height) == (.height - 4)' true
-check "...network directly above it" ui_field_is '.bars[0].buttons | .network.y + .network.height == .bluetooth.y - 4' true
+check "bottom group: sound at the bottom of the bar (no battery)" wait_for 5 ui_field_is '.bars[0] | (.buttons.sound.y + .buttons.sound.height) == (.height - 4)' true
+check "...bluetooth directly above it" ui_field_is '.bars[0].buttons | .bluetooth.y + .bluetooth.height == .sound.y - 4' true
+check "...network directly above that" ui_field_is '.bars[0].buttons | .network.y + .network.height == .bluetooth.y - 4' true
+check "sound: no PipeWire, so no output device" ui_field_is '.bars[0].buttons.sound | "\(.icon)|\(.label)|\(.tooltip)"' 'audio-volume-muted-symbolic||No output device'
+hf panel open sound >/dev/null || true
+check "...the sound panel says so" wait_for 5 ui_field_is '.panelContent.output | "\(.device)|\(.select.text)|\(.select.enabled)|\(.slider.enabled)|\(.empty)"' 'null|No devices|false|false|No devices'
+hf panel close >/dev/null || true
+check "...(closed)" wait_for 5 ui_field_is '.bars[0].panelCount' 0
 check "...and below the workspaces" ui_field_is '.bars[0] | .buttons.network.y >= ([.workspaces[].bottom] | max)' true
 check "power: no UPower, so no battery and no power button" ui_field_is '"\(.power.available)|\(.bars[0].buttons.power.visible)"' 'false|false'
 check "symbolic icons: bluetooth drawn in the foreground colour" wait_for 5 pixel_xy_is "$(button_xy bluetooth)" "$fg"
@@ -715,6 +724,8 @@ for a in 01 02 03; do bt pair hci0 "11:22:33:44:55:$a" || true; done
 bt connect hci0 11:22:33:44:55:01 || true
 bt connect hci0 11:22:33:44:55:02 || true
 bt battery "$bt_xm4" 80 || true
+# PipeWire appears: Speakers (default, device 9001), Headphones, Microphone.
+pipewire_start || true
 # UPower appears (mocked): a battery at 45 %, discharging.
 upower_mock_start || true
 upower display 45 discharging 7500 0 || true
@@ -908,6 +919,175 @@ hf panel open clock >/dev/null || true
 check "switching to another panel stops scanning" wait_for 5 ui_field_is .network.scanning false
 hf panel close >/dev/null || true
 check "...and it closes" wait_for 5 ui_field_is .panel null
+
+# --- Sound (Quickshell.Services.Pipewire; profiles from the backend) -------
+sound_btn_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.sound | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }
+check "sound: PipeWire found, Speakers is the default output" wait_for 15 ui_field_is '.audio | "\(.ready)|\(.sink.label)|\(.source.label)"' 'true|Speakers|Microphone'
+timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40 || true
+timeout 5 wpctl set-mute @DEFAULT_AUDIO_SINK@ 0 || true
+check "...bar: icon by volume, percent, tooltip" wait_for 5 ui_field_is '.bars[0].buttons.sound | "\(.icon)|\(.label)|\(.tooltip)"' 'audio-volume-medium-symbolic|40%|Volume 40%'
+# shellcheck disable=SC2046 # "x y"
+scroll_at up $(sound_btn_xy) || true
+check "wheel up: +5 %" wait_for 5 ui_field_is .audio.sink.volume 45
+# shellcheck disable=SC2046 # "x y"
+scroll_at down $(sound_btn_xy) || true
+# shellcheck disable=SC2046 # "x y"
+scroll_at down $(sound_btn_xy) || true
+check "wheel down twice: -10 %" wait_for 5 ui_field_is .audio.sink.volume 35
+timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.48 || true
+check "...(at 148 %)" wait_for 5 ui_field_is .audio.sink.volume 148
+# shellcheck disable=SC2046 # "x y"
+scroll_at up $(sound_btn_xy) || true
+check "wheel up stops at 150 %" wait_for 5 ui_field_is .audio.sink.volume 150
+timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40 || true
+pw_dump_emit "$HF_E2E_FIXTURES/pipewire/devices.json"
+check "device profiles reach the UI from the backend" wait_for 10 ui_field_is .audio.devices 2
+# shellcheck disable=SC2046 # "x y"
+click $(sound_btn_xy) || true
+check "click opens the sound panel" wait_for 5 ui_field_is .panel.name sound
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+check "output: default device, percent, not muted" wait_for 5 ui_field_is '.panelContent.output | "\(.device)|\(.percent)|\(.muted)|\(.icon)"' 'Speakers|40%|false|audio-speakers-symbolic'
+check "...device dropdown: sinks by name, the default selected" ui_field_is '.panelContent.output.select | "\(.options | join(","))|\(.text)|\(.open)"' 'Headphones,Speakers|Speakers|false'
+check "...profile dropdown (device 9001): available profiles by priority, the active one selected" ui_field_is '.panelContent.output.profile | "\(.options | join(","))|\(.text)"' 'Analog Stereo Duplex,Analog Stereo Output,Off|Analog Stereo Output'
+check "...slider at the volume" ui_field_is .panelContent.output.slider.value 40
+check "input: a virtual source (Quickshell 0.3 can't control it): named, controls disabled" ui_field_is '.panelContent.input | "\(.device)|\(.percent)|\(.slider.enabled)|\(.muteEnabled)"' 'Microphone|null|false|false'
+check "input: the microphone, no profiles (no device)" ui_field_is '.panelContent.input | "\(.device)|\(.select.options | join(","))|\(.profile)"' 'Microphone|Microphone|null'
+snapshot 12c-sound-panel "$net_crop"
+click_target_in() { # jq path to a {x, y} target inside panelContent
+  local xy
+  xy=$(hf --json ui inspect | jq -r ".panelContent | $1 | \"\\(.x) \\(.y)\"") || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
+click_target_in .output.targets.mute || true
+check "mute: the output mutes" wait_for 5 ui_field_is '.panelContent.output | "\(.muted)|\(.icon)"' 'true|audio-volume-muted-symbolic'
+check "...bar: muted icon and tooltip" wait_for 5 ui_field_is '.bars[0].buttons.sound | "\(.icon)|\(.tooltip)"' 'audio-volume-muted-symbolic|Muted 40%'
+click_target_in .output.targets.mute || true
+check "...and unmutes" wait_for 5 ui_field_is .panelContent.output.muted false
+click_target_in .output.targets.slider100 || true
+check "slider: a click at 100 % sets the volume" wait_for 5 ui_field_is .audio.sink.volume 100
+xy50=$(hf --json ui inspect | jq -r '.panelContent.output.targets.slider50 | "\(.x) \(.y)"') || true
+xy150=$(hf --json ui inspect | jq -r '.panelContent.output.targets.slider150 | "\(.x) \(.y)"') || true
+# shellcheck disable=SC2086 # "x y x y"
+drag $xy50 $xy150 || true
+check "...dragging to the end sets 150 %" wait_for 5 ui_field_is .audio.sink.volume 150
+check "...the bar shows it" wait_for 5 ui_field_is .bars[0].buttons.sound.label 150%
+click_target_in .output.targets.slider50 || true
+check "...back to 50 %" wait_for 5 ui_field_is .audio.sink.volume 50
+click_target_in .output.targets.select || true
+check "device dropdown opens inline" wait_for 5 ui_field_is .panelContent.output.select.open true
+check "...the panel grows with it" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 12d-sound-select-open "$net_crop"
+key Escape || true
+check "Escape closes the dropdown first" wait_for 5 ui_field_is .panelContent.output.select.open false
+check "...and leaves the panel open" ui_field_is .panel.name sound
+click_target_in .output.targets.select || true
+check "...(open again)" wait_for 5 ui_field_is .panelContent.output.select.open true
+click_target_in '.output.targets.options[0]' || true
+check "choosing Headphones makes it the default output" wait_for 5 ui_field_is '"\(.audio.sink.label)|\(.panelContent.output.select.text)|\(.panelContent.output.select.open)"' 'Headphones|Headphones|false'
+check "...Headphones has no device: no profile row" ui_field_is .panelContent.output.profile null
+click_target_in .output.targets.select || true
+check "...(open again)" wait_for 5 ui_field_is .panelContent.output.select.open true
+click_target_in '.output.targets.options[1]' || true
+check "...and back to Speakers" wait_for 5 ui_field_is .audio.sink.label Speakers
+check "...(profile row back)" wait_for 5 ui_field_is '.panelContent.output.profile.text' 'Analog Stereo Output'
+click_target_in .output.targets.profile || true
+check "profile dropdown opens" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[0]' || true
+check "choosing a profile asks PipeWire (saved)" wait_for 5 grep -qx 'set-param 9001 Profile { index: 3, save: true }' "$HF_E2E_PW_CLI_LOG"
+check "...and shows PipeWire's new active profile" wait_for 5 ui_field_is .panelContent.output.profile.text 'Analog Stereo Duplex'
+# Two quick choices: the first (Off) takes PipeWire a while; it must not be
+# applied after the second (Analog Stereo Output).
+echo 1.5 >"$work/pw-cli.delay-0"
+click_target_in .output.targets.profile || true
+check "...(open)" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[2]' || true
+check "...(Off requested)" wait_for 5 grep -qx 'set-param 9001 Profile { index: 0, save: true }' "$HF_E2E_PW_CLI_LOG"
+click_target_in .output.targets.profile || true
+check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[1]' || true
+check "two quick profile choices: applied in order, the last one wins" wait_for 8 sh -c "grep '^done set-param 9001' '$HF_E2E_PW_CLI_LOG' | tail -n 2 | tr '\n' '|' | grep -qx 'done set-param 9001 Profile { index: 0, save: true }|done set-param 9001 Profile { index: 1, save: true }|'"
+check "...and the dropdown shows it" wait_for 5 ui_field_is .panelContent.output.profile.text 'Analog Stereo Output'
+rm -f "$work/pw-cli.delay-0"
+echo 3 >"$work/pw-cli.fail"
+click_target_in .output.targets.profile || true
+check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[0]' || true
+check "a profile PipeWire rejects: requested..." wait_for 5 grep -qx 'done set-param 9001 Profile { index: 3, save: true } (rejected)' "$HF_E2E_PW_CLI_LOG"
+check "...and the dropdown keeps PipeWire's active profile" ui_field_is .panelContent.output.profile.text 'Analog Stereo Output'
+rm -f "$work/pw-cli.fail"
+# A choice waiting behind a slow one is checked again before it runs: here
+# its profile stops being available in the meantime.
+duplex_runs=$(grep -c '^set-param 9001 Profile { index: 3,' "$HF_E2E_PW_CLI_LOG") || true
+echo 4 >"$work/pw-cli.delay-0" # long enough to queue a second choice by clicking
+click_target_in .output.targets.profile || true
+check "...(open)" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[2]' || true
+check "...(slow Off requested)" wait_for 5 sh -c "grep -c '^set-param 9001 Profile { index: 0,' '$HF_E2E_PW_CLI_LOG' | grep -qx 2"
+click_target_in .output.targets.profile || true
+check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
+click_target_in '.output.targets.profileOptions[0]' || true
+jq -c '[.[0] | .info.params.EnumProfile[3].available = "no"]' "$HF_E2E_FIXTURES/pipewire/devices.json" >"$work/devices-no-duplex.json"
+pw_dump_emit "$work/devices-no-duplex.json"
+check "...(Off done)" wait_for 8 sh -c "grep -c '^done set-param 9001 Profile { index: 0,' '$HF_E2E_PW_CLI_LOG' | grep -qx 2"
+check "a waiting choice whose profile went away is dropped..." wait_for 5 grep -q 'dropping a profile choice that is no longer offered' "$out/hf-shell.log"
+check "...not run" sh -c "[ \$(grep -c '^set-param 9001 Profile { index: 3,' '$HF_E2E_PW_CLI_LOG') = ${duplex_runs:-x} ]"
+rm -f "$work/pw-cli.delay-0"
+# The options change while a dropdown is open: it closes rather than act on
+# a row that now means something else.
+click_target_in .output.targets.profile || true
+check "profile dropdown open..." wait_for 5 ui_field_is .panelContent.output.profile.open true
+jq -c '[.[0] | .info.params.EnumProfile[2].available = "yes"]' "$HF_E2E_FIXTURES/pipewire/devices.json" >"$work/devices-hdmi.json"
+pw_dump_emit "$work/devices-hdmi.json"
+check "...HDMI becomes available: the dropdown closes" wait_for 5 ui_field_is .panelContent.output.profile.open false
+check "...and offers it next time" wait_for 5 ui_field_is '.panelContent.output.profile.options | length' 4
+click_target_in .output.targets.select || true
+check "device dropdown open..." wait_for 5 ui_field_is .panelContent.output.select.open true
+timeout 5 pw-cli create-node adapter '{ factory.name = support.null-audio-sink node.name = hf-hdmi node.description = "Aardvark HDMI" media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true }' >/dev/null 2>&1 || true
+check "...a sink is plugged in: the dropdown closes" wait_for 5 ui_field_is .panelContent.output.select.open false
+check "...nothing was chosen" ui_field_is .audio.sink.label Speakers
+check "...the new sink is listed" wait_for 5 ui_field_is '.panelContent.output.select.options | join(",")' 'Aardvark HDMI,Headphones,Speakers'
+# One dropdown at a time; Escape closes the open one, then the panel.
+# (Input first: opening scrolls it into view on a short screen; the output
+# dropdown is above it.)
+click_target_in .input.targets.select || true
+check "input dropdown open" wait_for 5 ui_field_is .panelContent.input.select.open true
+click_target_in .output.targets.select || true
+check "opening the output dropdown closes the input one" wait_for 5 ui_field_is '"\(.panelContent.output.select.open)|\(.panelContent.input.select.open)"' 'true|false'
+key Escape || true
+check "Escape closes the output dropdown" wait_for 5 ui_field_is .panelContent.output.select.open false
+check "...the panel stays" ui_field_is .panel.name sound
+key Escape || true
+check "Escape (no dropdown open) closes the panel" wait_for 5 ui_field_is .panel null
+
+# Headset profile in the bluetooth panel: WH-1000XM4 is connected and has a
+# PipeWire device (9002) with its BlueZ address.
+hf panel open bluetooth >/dev/null || true
+check "bluetooth: a connected headset gets its headset profiles" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile | "\(.options | join("|"))#\(.text)#\(.enabled)"' 'Music: High Fidelity Playback (A2DP Sink)|Handsfree: Headset Head Unit (HSP/HFP)|Handsfree: Headset Head Unit (HSP/HFP, codec CVSD) (unavailable)#Music: High Fidelity Playback (A2DP Sink)#true'
+check "...a connected device without a PipeWire device: disabled, no audio profile" ui_field_is '.panelContent.rows[] | select(.name == "MX Keys") | .profile | "\(.text)|\(.enabled)"' 'No audio profile|false'
+check "...disconnected devices: no profile row" ui_field_is '.panelContent.rows[] | select(.name == "MX Master 3") | .profile' null
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 12e-bluetooth-headset-profile "$net_crop"
+bt_profile_xy() { hf --json ui inspect | jq -r ".panelContent.rows[] | select(.name == \"WH-1000XM4\") | .profile | $1 | \"\\(.x) \\(.y)\""; }
+# shellcheck disable=SC2046 # "x y"
+click $(bt_profile_xy .target) || true
+check "...its dropdown opens" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile.open' true
+check "...the unavailable profile is shown disabled" ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile.disabled | join("|")' 'Handsfree: Headset Head Unit (HSP/HFP, codec CVSD) (unavailable)'
+check "...scrolled into view (the panel is taller than a short screen)" wait_for 5 ui_field_is "[.panelContent.rows[] | select(.name == \"WH-1000XM4\") | .profile.optionTargets[].y] | max < $logical_height - 8" true
+snapshot 12f-bluetooth-profile-open "$net_crop"
+# shellcheck disable=SC2046 # "x y"
+click $(bt_profile_xy '.optionTargets[2]') || true
+check "clicking the disabled profile closes the dropdown..." wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile.open' false
+check "...and asks PipeWire nothing" sh -c "! grep -q 'set-param 9002' '$HF_E2E_PW_CLI_LOG'"
+# shellcheck disable=SC2046 # "x y"
+click $(bt_profile_xy .target) || true
+check "...(open again)" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile.open' true
+# shellcheck disable=SC2046 # "x y"
+click $(bt_profile_xy '.optionTargets[1]') || true
+check "choosing Handsfree asks PipeWire" wait_for 5 grep -qx 'set-param 9002 Profile { index: 2, save: true }' "$HF_E2E_PW_CLI_LOG"
+check "...and shows it" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "WH-1000XM4") | .profile.text' 'Handsfree: Headset Head Unit (HSP/HFP)'
+hf panel close >/dev/null || true
+check "...(closed)" wait_for 5 ui_field_is .panel null
 
 # --- Bluetooth (Quickshell.Bluetooth, mocked BlueZ) -------------------------
 check "bluetooth: the adapter is found" wait_for 15 ui_field_is .bluetooth.available true

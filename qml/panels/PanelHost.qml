@@ -310,6 +310,7 @@ Item {
             clock: clockPanel,
             bluetooth: bluetoothPanel,
             network: networkPanel,
+            sound: soundPanel,
             kit: PanelState.kitFixture ? kitPanel : null
         })
 
@@ -329,6 +330,12 @@ Item {
         id: networkPanel
 
         NetworkPanel {}
+    }
+
+    Component {
+        id: soundPanel
+
+        SoundPanel {}
     }
 
     // E2E-only panel (HF_SHELL_E2E_KIT_PANEL): fixture content in the shared

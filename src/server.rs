@@ -21,6 +21,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 
 use crate::config::Config;
 use crate::protocol::{HelloParams, Kind, Message, Role, RpcError, code, method};
+use crate::services::audio_devices::AudioDevices;
 use crate::services::niri_ipc::Niri;
 use crate::services::outputs::resolve_primary;
 
@@ -34,6 +35,7 @@ pub struct Shared {
     pub config_path: PathBuf,
     pub socket_path: PathBuf,
     pub niri: Arc<Niri>,
+    pub audio: Arc<AudioDevices>,
     started: Instant,
     next_conn: AtomicU64,
     ui: Mutex<Option<UiLink>>,
@@ -60,6 +62,7 @@ impl Shared {
             config_path,
             socket_path,
             niri: Arc::new(Niri::default()),
+            audio: Arc::new(AudioDevices::default()),
             started: Instant::now(),
             next_conn: AtomicU64::new(1),
             ui: Mutex::new(None),
@@ -223,6 +226,12 @@ async fn ui_session(
         method::STATE_NIRI_APPS,
         json!(sent_apps),
     ));
+    let mut audio = shared.audio.subscribe();
+    let mut sent_audio = audio.borrow_and_update().clone();
+    send(Message::notification(
+        method::STATE_AUDIO_DEVICES,
+        json!(sent_audio),
+    ));
     let mut sent = config;
     let mut push_primary = |config: &Config, screens: &[String]| {
         let primary = resolve_primary(&config.outputs.primary, screens);
@@ -275,6 +284,13 @@ async fn ui_session(
                     sent_apps = view;
                 }
             },
+            Ok(()) = audio.changed() => {
+                let view = audio.borrow_and_update().clone();
+                if view != sent_audio {
+                    send(Message::notification(method::STATE_AUDIO_DEVICES, json!(view)));
+                    sent_audio = view;
+                }
+            },
             dismiss = niri_dismiss.recv() => match dismiss {
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     send(Message::notification(method::NIRI_DISMISS_PANELS, Value::Null));
@@ -323,6 +339,20 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) -> Option<Vec<String>>
             Some(id) => shared.niri.focus_window(id),
             None => tracing::warn!("niri.focus_window without an id"),
         },
+        Kind::Notification {
+            method: method::AUDIO_SET_PROFILE,
+        } => {
+            let params = msg.params.as_ref();
+            let device = params
+                .and_then(|p| p.get("device"))
+                .and_then(Value::as_u64)
+                .and_then(|d| u32::try_from(d).ok());
+            let index = params.and_then(|p| p.get("index")).and_then(Value::as_i64);
+            match (device, index) {
+                (Some(device), Some(index)) => shared.audio.set_profile(device, index),
+                _ => tracing::warn!("audio.set_profile without a device and index"),
+            }
+        }
         Kind::Notification {
             method: method::UI_SCREENS,
         } => {
@@ -537,6 +567,7 @@ mod tests {
         _dir: tempfile::TempDir,
         socket: std::path::PathBuf,
         config: watch::Sender<Config>,
+        audio: Arc<AudioDevices>,
     }
 
     async fn start() -> Harness {
@@ -553,6 +584,7 @@ mod tests {
         let (config, config_rx) = watch::channel(Config::default());
         let shared = Arc::new(Shared::new(config_rx, "config.toml".into(), socket.clone()));
         let niri = shared.niri.clone();
+        let audio = shared.audio.clone();
         let discovery = niri_tests::discovery(&dir.path().join("niri.sock"));
         tokio::spawn(async move { niri.run(discovery).await });
         tokio::spawn(serve(listener, shared));
@@ -560,15 +592,17 @@ mod tests {
             _dir: dir,
             socket,
             config,
+            audio,
         }
     }
 
-    const SNAPSHOT: [&str; 5] = [
+    const SNAPSHOT: [&str; 6] = [
         method::STATE_THEME,
         method::STATE_OUTPUTS,
         method::STATE_PRIMARY_OUTPUT,
         method::STATE_NIRI_WORKSPACES,
         method::STATE_NIRI_APPS,
+        method::STATE_AUDIO_DEVICES,
     ];
 
     /// Read the snapshot sent after hello; returns the primary output it named.
@@ -690,6 +724,37 @@ mod tests {
         let mut third = Client::connect(&h.socket, "ui").await;
         assert_eq!(read_snapshot(&mut third).await, Value::Null);
         assert_eq!(status_primary(&h.socket).await, Value::Null);
+    }
+
+    #[tokio::test]
+    async fn audio_devices_are_pushed_in_the_snapshot_and_on_change() {
+        use crate::services::audio_devices::Dump;
+        let h = start().await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        for want in &SNAPSHOT[..5] {
+            expect_push(&mut ui, want).await;
+        }
+        let audio = expect_push(&mut ui, method::STATE_AUDIO_DEVICES).await;
+        assert_eq!(audio, json!({ "connected": false, "devices": [] }));
+        let mut dump = Dump::default();
+        dump.apply(vec![json!({
+            "id": 7, "type": "PipeWire:Interface:Device",
+            "info": { "props": { "media.class": "Audio/Device", "device.name": "card", "device.description": "Card" },
+                      "params": { "EnumProfile": [{ "index": 1, "name": "p", "description": "P", "available": "yes", "priority": 1 }],
+                                  "Profile": [{ "index": 1 }] } }
+        })]);
+        h.audio.publish(&dump);
+        let audio = expect_push(&mut ui, method::STATE_AUDIO_DEVICES).await;
+        assert_eq!(audio["connected"], json!(true));
+        assert_eq!(audio["devices"][0]["description"], json!("Card"));
+        assert_eq!(audio["devices"][0]["active"], json!(1));
+        assert_eq!(
+            audio["devices"][0]["profiles"],
+            json!([{ "index": 1, "label": "P", "available": true }])
+        );
+        // Unchanged: nothing pushed.
+        h.audio.publish(&dump);
+        expect_no_push(&mut ui, &h.socket).await;
     }
 
     #[tokio::test]

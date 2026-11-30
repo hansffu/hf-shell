@@ -63,7 +63,9 @@ make layout decisions.
 ## Rust conventions
 
 - Single crate; modules: `config` (TOML semantics), `config_watch`,
-  `protocol`, `server`, `supervisor`, `client`, `services/*`.
+  `protocol`, `server`, `supervisor`, `client`, `services/*`
+  (`niri`, `niri_ipc`, `outputs`, `audio_devices`: PipeWire device
+  profiles via `pw-dump --monitor` / `pw-cli`, which Quickshell lacks).
 - A service owns its state and publishes it through `tokio::sync::watch`
   (or `broadcast` for event streams). The server subscribes and pushes changes;
   services don't know about sockets. See `services/niri_ipc.rs` for the shape
@@ -102,6 +104,11 @@ make layout decisions.
   or `Variants` keyed by an opening (see below).
 - Bar buttons use `bar/BarButton.qml` (hover/active styling, `tooltip`,
   Theme metrics; `geometry()` for `ui inspect` `bars[].buttons`).
+- Panel controls live in `widgets/` (`Button`, `Switch`, `ToggleButton`,
+  `Slider`, `Select`): they show the state they are given and emit the
+  user's action; the owner changes the state. `Select` opens inline (the
+  panel grows) and takes focus while open, so Escape closes it before the
+  panel.
 - Symbolic icons use `widgets/SymbolicIcon.qml` (theme icon as an alpha mask
   over a Theme colour, so it matches the palette exactly); the e2e `HfTest`
   theme's symbolic icons are solid `#ff00ff`, so pixel checks see the
@@ -193,6 +200,11 @@ Use the lowest layer that can express the behaviour:
   template gaps there). Quickshell picks some backends once per UI start
   (Networking): start the mock before a UI (re)start. Keep secrets out of
   logs (the NM mock log redacts PSKs).
+- Audio: `pipewire_start` runs a private PipeWire + WirePlumber
+  (`fixtures/pipewire`: null sinks/sources) before the UI restart; device
+  profiles come from fake `pw-dump`/`pw-cli` on `$PATH`
+  (`pw_dump_emit FILE` adds devices, `$HF_E2E_PW_CLI_LOG` records calls).
+  Wheel: `scroll_at up|down X Y`; drag: `drag X1 Y1 X2 Y2`.
 - Typing: `type_text TEXT` (wtype) into the focused field.
 - Multi-monitor: `e2e_add_output` / `e2e_remove_output` hotplug HEADLESS-2
   (`swaymsg`); snapshots capture HEADLESS-1 (`snap_output=HEADLESS-2 snapshot …`

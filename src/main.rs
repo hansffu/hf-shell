@@ -218,6 +218,8 @@ async fn run_shell() -> Result<ExitCode> {
     ));
     let niri = shared.niri.clone();
     tokio::spawn(async move { niri.run(services::niri_ipc::Discovery::from_env()).await });
+    let audio = shared.audio.clone();
+    tokio::spawn(async move { audio.run().await });
     tokio::spawn(server::serve(listener, shared));
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);

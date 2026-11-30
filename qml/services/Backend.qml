@@ -23,6 +23,8 @@ Singleton {
     property var outputs: ({ primary: [] })
     // Resolved primary output (connector name) or "" while unknown.
     property string primaryOutput: ""
+    // PipeWire audio devices and their profiles (see protocol.rs).
+    property var audioDevices: ({ connected: false, devices: [] })
 
     // Send a fire-and-forget event to the backend.
     function notify(method: string, params: var): void {
@@ -66,6 +68,7 @@ Singleton {
             network: NetworkStatus.inspect(),
             bluetooth: BluetoothStatus.inspect(),
             power: PowerStatus.inspect(),
+            audio: AudioStatus.inspect(),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {
@@ -131,7 +134,8 @@ Singleton {
         "state.niri.apps": params => Niri.apps = params,
         // A niri event that closes an open panel (no-op when none is open).
         "niri.dismiss_panels": params => PanelState.closeAll(),
-        "state.primary_output": params => root.primaryOutput = params.name ?? ""
+        "state.primary_output": params => root.primaryOutput = params.name ?? "",
+        "state.audio.devices": params => root.audioDevices = params
     })
 
     function handleLine(line: string): void {

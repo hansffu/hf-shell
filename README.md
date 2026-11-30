@@ -6,7 +6,7 @@ state and custom integrations, and doubles as a CLI for keybindings.
 
 > **Migration in progress.** This branch replaces the AGS/Astal implementation
 > (still on `main` and tagged `ags-final`). It currently ships the bar with a
-> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet) and bluetooth panels, battery indicator; see [TODO.org](TODO.org) for the backlog.
+> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet), bluetooth and sound panels, battery indicator; see [TODO.org](TODO.org) for the backlog.
 
 ## Install
 
@@ -38,7 +38,7 @@ Every other subcommand talks to the running shell:
 | --- | --- |
 | `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, config path |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
-| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `bluetooth`, `network`); one panel is open at a time |
+| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `bluetooth`, `network`, `sound`); one panel is open at a time |
 | `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |

@@ -90,7 +90,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $system_bus_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $pipewire_pids $system_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -263,6 +263,22 @@ click() { # [--output NAME] x y
     "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
 }
 
+# One wheel step (up|down) at logical coordinates on HEADLESS-1.
+scroll_at() { # up|down x y
+  local sock
+  sock=$(vnc_socket HEADLESS-1) || return 1
+  python3 "$HF_E2E_VNC_CLICK" --scroll "$1" "$sock" \
+    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
+    "$(awk -v v="$3" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
+}
+# Press at (x1, y1), move to (x2, y2), release (logical, HEADLESS-1).
+drag() { # x1 y1 x2 y2
+  local sock
+  sock=$(vnc_socket HEADLESS-1) || return 1
+  # shellcheck disable=SC2046 # four numbers
+  python3 "$HF_E2E_VNC_CLICK" --drag "$sock" $(for v in "$@"; do awk -v v="$v" -v s="$snap_scale" 'BEGIN { printf "%d ", v * s }'; done)
+}
+
 # --- Fake niri ----------------------------------------------------------------
 # The compositor is sway, so niri's IPC is faked (fake-niri.py): it serves
 # the fixture state, applies focus actions, and logs them. The socket name
@@ -326,6 +342,33 @@ bt_mock_start() {
   wait_for 5 bt ping
 }
 bt() { python3 "$HF_E2E_BT_MOCK" "$@"; }
+# A private PipeWire daemon (null sinks/sources, fixtures/pipewire) with
+# WirePlumber picking the defaults, for Quickshell.Services.Pipewire. Device
+# profiles reach the backend through fake pw-dump/pw-cli (pw_fakes_install).
+pipewire_pids=""
+pipewire_start() {
+  local conf=$HF_E2E_FIXTURES/pipewire
+  mkdir -p "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d"
+  cp "$conf/wireplumber.conf" "$XDG_CONFIG_HOME/wireplumber/wireplumber.conf.d/hf-e2e.conf"
+  pipewire -c "$conf/pipewire.conf" >>"$out/pipewire.log" 2>&1 &
+  pipewire_pids=$!
+  wait_for 5 test -S "$XDG_RUNTIME_DIR/pipewire-0" || return 1
+  wireplumber >>"$out/wireplumber.log" 2>&1 &
+  pipewire_pids="$pipewire_pids $!"
+}
+# The real pw-dump/pw-cli would show this daemon's (device-less) graph;
+# the fakes (the backend's HF_SHELL_PW_DUMP/_CLI overrides) report
+# fixtures/pipewire/devices.json and log profile changes. The fake pw-cli
+# waits $(cat $work/pw-cli.delay-N) seconds for index N and fails for an
+# index listed in $work/pw-cli.fail.
+pw_fakes_install() {
+  export HF_E2E_PW_STREAM=$work/pw-dump.stream HF_E2E_PW_CLI_LOG=$out/pw-cli.log HF_E2E_PW_CLI_DIR=$work
+  export HF_SHELL_PW_DUMP=$e2e_dir/fake-pw-dump.sh HF_SHELL_PW_CLI=$e2e_dir/fake-pw-cli.sh
+  : >"$HF_E2E_PW_STREAM"
+  : >"$HF_E2E_PW_CLI_LOG"
+}
+pw_dump_emit() { jq -c . "$@" >>"$HF_E2E_PW_STREAM"; } # FILE...: append JSON arrays
+
 # Mocked UPower (python-dbusmock's upower template), driven by upower-mock.py.
 upower_pid=""
 upower_mock_start() {

@@ -12,12 +12,19 @@ Rectangle {
 
     property bool active: false
     property bool clickable: true
+    // Wheel steps arrive as scrolled(+1 up / -1 down): one per mouse-wheel
+    // notch (120 units of angle delta). Touchpads send many small deltas,
+    // which add up to steps; natural scrolling is turned back into the
+    // physical direction, so "up" always means up.
+    property bool scrollable: false
+    property real wheelRemainder: 0
     property string tooltip: ""
     readonly property bool hovered: mouse.containsMouse
     readonly property color foreground: active ? Theme.primary : Theme.fg
     default property alias content: holder.data
 
     signal clicked
+    signal scrolled(int steps)
 
     // Bar-relative rect (screen coordinates: the bar starts at the screen's
     // origin) and tooltip, for `ui inspect`.
@@ -68,5 +75,17 @@ Rectangle {
             if (button.clickable)
                 button.clicked();
         }
+        onWheel: wheel => {
+            wheel.accepted = button.scrollable;
+            if (!button.scrollable)
+                return;
+            button.wheelRemainder += wheel.inverted ? -wheel.angleDelta.y : wheel.angleDelta.y;
+            const steps = Math.trunc(button.wheelRemainder / 120);
+            if (steps !== 0) {
+                button.wheelRemainder -= steps * 120;
+                button.scrolled(steps);
+            }
+        }
+        onExited: button.wheelRemainder = 0
     }
 }
