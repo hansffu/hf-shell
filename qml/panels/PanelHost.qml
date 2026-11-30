@@ -257,7 +257,8 @@ Item {
                     closing: item.closing,
                     progress: item.progress,
                     opacity: item.contentOpacity,
-                    fadeFrom: item.fadeFrom
+                    fadeFrom: item.fadeFrom,
+                    draft: item.content?.hasDraft?.() ?? null
                 });
         }
         return result;
@@ -469,6 +470,8 @@ Item {
             // The shape at rest.
             readonly property var placed: Geo.placed(contentTop, contentTop + contentHeight, contentWidth, screenHeight, tail, Theme.panelRadius)
 
+            // The content item (for `ui inspect`).
+            readonly property var content: loader.item
             // Content may slow the animations down (the e2e kit fixture does).
             readonly property real animationScale: loader.item?.animationScale ?? 1
             // Content opacity when the current transition started.

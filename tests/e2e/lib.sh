@@ -13,6 +13,7 @@ e2e_repo=$(cd "$e2e_dir/../.." && pwd)
 HF_E2E_FIXTURES=$e2e_dir/fixtures
 HF_E2E_VNC_CLICK=$e2e_dir/vnc-click.py
 HF_E2E_FAKE_NIRI=$e2e_dir/fake-niri.py
+HF_E2E_NM_MOCK=$e2e_dir/nm-mock.py
 bin=""
 qml=""
 keep=0
@@ -75,6 +76,9 @@ e2e_setup_env() {
   # Test-only panel "kit" (PanelHost): exercises the panel framework and
   # shared controls without a real consumer. Unset outside e2e.
   export HF_SHELL_E2E_KIT_PANEL=$HF_E2E_FIXTURES/qml/KitPanel.qml
+  # Test-only: desktop-app lookups (services/AppLauncher) take this long, so
+  # a lookup can finish after the user moved on.
+  export HF_SHELL_E2E_LAUNCH_DELAY=0.5
 
   config=$XDG_CONFIG_HOME/hf-shell/config.toml
   # shellcheck disable=SC2034 # not every tool uses it
@@ -84,7 +88,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $niri_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $system_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -139,14 +143,18 @@ sway_ipc_socket() {
 }
 
 # Hotplug a second output (HEADLESS-2, right of HEADLESS-1) / unplug it.
+# The hotplugged output (HEADLESS-2 the first time; sway numbers each new
+# one, so a second hotplug is HEADLESS-3).
+extra_output=""
 e2e_add_output() { # WxH scale [wallpaper-colour]
   swaymsg -q create_output || return 1
-  swaymsg -q output HEADLESS-2 resolution "$1" position 4000 0 scale "$2" || return 1
+  extra_output=$(swaymsg -t get_outputs | jq -r '[.[] | select(.name != "HEADLESS-1") | .name] | last') || return 1
+  swaymsg -q output "$extra_output" resolution "$1" position 4000 0 scale "$2" || return 1
   if [ -n "${3:-}" ]; then
-    swaymsg -q output HEADLESS-2 bg "$3" solid_color
+    swaymsg -q output "$extra_output" bg "$3" solid_color
   fi
 }
-e2e_remove_output() { swaymsg -q output HEADLESS-2 unplug; }
+e2e_remove_output() { swaymsg -q output "$extra_output" unplug; }
 
 # Screenshots for visual inspection. Each snapshot writes <dir>/<name>.png
 # (full output) and <dir>/<name>-detail.png (zoomed crop, default: the bar).
@@ -224,6 +232,9 @@ snapshot_rotate() { # dir
 # Press a key (xkb keysym name, e.g. Escape). The delay lets clients bind the
 # short-lived virtual keyboard before the key arrives.
 key() { wtype -s 100 -k "$1"; }
+# The pause lets the client take the new virtual keymap before the first
+# key (else that key is lost).
+type_text() { wtype -s 150 -d 30 "$1"; }
 
 vnc_socket() { # output
   local sock=$work/vnc-$1.sock
@@ -277,6 +288,34 @@ e2e_stop_fake_niri() {
 niri_event() { echo "$1" >"$work/niri.ctl"; }
 # The fake received this action (jq expression over each logged request).
 niri_got_action() { [ -f "$niri_actions" ] && jq -e -s "any(.[]; $1)" "$niri_actions"; }
+
+# A private "system" bus for the session (exported to the backend and UI)
+# and, on it, a mocked NetworkManager (python-dbusmock's networkmanager
+# template) driven by nm-mock.py. Without the mock there is no
+# NetworkManager on the bus.
+system_bus_pid=""
+e2e_start_system_bus() {
+  local sock=$work/system_bus
+  dbus-daemon --config-file="$HF_E2E_FIXTURES/private-bus.conf" --nofork --address="unix:path=$sock" >>"$out/system-bus.log" 2>&1 &
+  system_bus_pid=$!
+  export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$sock
+  wait_for 5 test -S "$sock"
+}
+nm_pid=""
+nm_mock_start() {
+  # The call log redacts quoted "psk" values, which keeps the dummy test
+  # passwords out of it (a fixture measure, not a general secret filter).
+  python3 -m dbusmock --system --template networkmanager \
+    > >(sed -E 's/("psk": )"[^"]*"/\1"<redacted>"/g' >>"$out/nm-mock.log") 2>&1 &
+  nm_pid=$!
+  wait_for 5 nm ping && nm extend
+}
+nm_mock_stop() {
+  [ -n "$nm_pid" ] && kill "$nm_pid" 2>/dev/null
+  wait "$nm_pid" 2>/dev/null || true
+  nm_pid=""
+}
+nm() { python3 "$HF_E2E_NM_MOCK" "$@"; } # METHOD [JSON-ARG...]
 
 hf() { "$bin" "$@"; }
 ui_connected() { hf status 2>/dev/null | grep -q 'UI: connected'; }

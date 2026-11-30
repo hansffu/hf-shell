@@ -111,7 +111,11 @@
           # through it. One-shot tools (wlrctl) destroy their pointer before
           # the client has bound wl_pointer.
           wayvnc
-          python3Minimal # vnc-click.py, fake-niri.py
+          # vnc-click.py, fake-niri.py (stdlib), and python-dbusmock: mocked
+          # system services (NetworkManager, …) on a private bus for the
+          # Quickshell D-Bus integrations.
+          (python3.withPackages (ps: [ ps.python-dbusmock ]))
+          dbus # dbus-daemon for the private bus
           git
         ];
         RUST_SRC_PATH = "${pkgs.rustPlatform.rustLibSrc}";

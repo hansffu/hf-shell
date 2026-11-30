@@ -63,6 +63,7 @@ Singleton {
             iconTheme: Quickshell.env("QS_ICON_THEME") ?? null,
             primaryOutput: root.primaryOutput || null,
             screens: Quickshell.screens.map(screen => screen.name),
+            network: NetworkStatus.inspect(),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {

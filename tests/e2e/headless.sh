@@ -162,6 +162,15 @@ mkdir -p "$work/icons" "$XDG_DATA_HOME/applications"
 cp "$HF_E2E_FIXTURES/data/icons/hicolor/scalable/apps/hf-test-app.svg" "$reserved_icon"
 printf '[Desktop Entry]\nType=Application\nName=HF Reserved\nExec=true\nIcon=%s\n' "$reserved_icon" \
   >"$XDG_DATA_HOME/applications/hf-reserved.desktop"
+# A private system bus, without NetworkManager until the network section.
+e2e_start_system_bus || true
+# Fake desktop apps the backend may launch (system.launch): only the second
+# network-settings candidate is "installed".
+mkdir -p "$work/bin"
+export PATH="$work/bin:$PATH"
+launched=$out/launched.log
+printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\n' "$launched" >"$work/bin/gnome-control-center"
+chmod +x "$work/bin/gnome-control-center"
 e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
@@ -606,7 +615,7 @@ if [ "$roomy" = 1 ]; then
   check "network panel is a middle panel" ui_field_is .panelWindow.edge none
 fi
 check "...centred on its button" ui_field_is "(.panelWindow.anchorY - $(button_y network)) | fabs <= 1" true
-check "...saying the status isn't available yet" ui_field_is .panelContent.empty "Network status isn't available yet"
+check "...without NetworkManager: saying so" ui_field_is .panelContent.empty "Network status unavailable"
 check "marker moved to the network button" pixel_is 1 "$(button_y network)" ff8800
 check "...and left the bluetooth button" pixel_is 1 "$(button_y bluetooth)" 305020
 check "bluetooth icon back in the foreground colour" pixel_xy_is "$(button_xy bluetooth)" "$fg"
@@ -697,6 +706,19 @@ snapshot 08b-niri-gone
 e2e_start_fake_niri || true
 check "backend reconnects when niri is back" wait_for 10 ui_field_is '.bars[0].workspaces | map(.id) | join(",")' 1,2,3
 
+# NetworkManager appears (mocked). Quickshell picks its network backend once
+# per UI start, so the restarted UI below is the first to see it.
+nm_mock_start || true
+wifi_dev=$(nm wifi-device wifi0 wlan0 30 | jq -r .) || true
+ap() { nm ap "$wifi_dev" "$@" | jq -r .; } # name ssid bssid MHz strength rsn-flags
+wpa2=392 eap=648 # RSN flags: CCMP + PSK / 802.1X key management
+ap_home=$(ap ap1 HomeNet 02:00:00:00:00:01 2412 80 $wpa2) || true
+ap ap2 HomeNet 02:00:00:00:00:02 5180 60 $wpa2 >/dev/null || true
+ap ap3 "Neighbour 5G" 02:00:00:00:00:03 5180 72 $wpa2 >/dev/null || true
+ap ap4 CafeGuest 02:00:00:00:00:04 2412 45 0 >/dev/null || true
+ap ap5 Printer-Direct 02:00:00:00:00:05 2412 20 $wpa2 >/dev/null || true
+ap ap6 Office 02:00:00:00:00:06 2412 30 $eap >/dev/null || true
+
 old_ui=$(ui_pid) || true
 { [ -n "$old_ui" ] && kill "$old_ui"; } 2>/dev/null || true
 check "killed UI process exits" wait_for 5 sh -c "! kill -0 ${old_ui:-0}"
@@ -705,6 +727,178 @@ check "restarted UI gets niri state from the backend" wait_for 10 ui_field_is '.
 check "restarted UI draws the bar" wait_for 10 bar_pixel_is 305020
 check "restarted UI gets the primary output" wait_for 5 ui_field_is .primaryOutput HEADLESS-1
 snapshot 09-after-ui-restart
+
+# --- Network (Quickshell.Networking, mocked NetworkManager) ----------------
+nm_path=/org/freedesktop/NetworkManager
+nm_iface=org.freedesktop.NetworkManager
+net_crop=$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, h * s, 0 }')
+check "network: the restarted UI finds NetworkManager" wait_for 15 ui_field_is .network.available true
+check "...and its Wi-Fi device" wait_for 15 ui_field_is .network.wifiDevice wlan0
+check "...not connected: status, bar icon and tooltip" ui_field_is '"\(.network.status)|\(.bars[0].buttons.network.icon)|\(.bars[0].buttons.network.tooltip)"' 'Not connected|network-wireless-offline-symbolic|Not connected'
+check "...no scanning while the network panel is closed" ui_field_is .network.scanning false
+hf panel open network >/dev/null || true
+check "network panel: scanning while open" wait_for 5 ui_field_is .network.scanning true
+check "...subtitle is the status" wait_for 5 ui_field_is .panelContent.subtitle 'Not connected'
+check "...one row per SSID, strongest first" wait_for 10 ui_field_is '[.panelContent.rows[].name] | join(",")' 'HomeNet,Neighbour 5G,CafeGuest,Office,Printer-Direct'
+check "...row status: security" ui_field_is '[.panelContent.rows[].status] | join("|")' 'Secured|Secured|Open|Secured|Secured'
+check "...signal percentage on the name line" ui_field_is '[.panelContent.rows[].strength] | join(",")' '80%,72%,45%,30%,20%'
+check "...row icons follow the signal" ui_field_is '[.panelContent.rows[].icon | sub("network-wireless-signal-"; "") | sub("-symbolic"; "")] | join(",")' 'excellent,good,ok,weak,weak'
+check "...the list scrolls after 3.5 rows" ui_field_is '.panelContent.list | .scrollable and .visibleRows == 3.5' true
+check "...the Wi-Fi switch shows Wi-Fi on" wait_for 5 ui_field_is '.panelContent.wifiSwitch | "\(.visible) \(.checked) \(.enabled)"' 'true true true'
+check "...no wired connection: no Ethernet section" ui_field_is .panelContent.ethernet null
+check "...panel settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 10a-network-panel "$net_crop"
+nm set $nm_path $nm_iface WirelessEnabled false >/dev/null || true
+check "Wi-Fi turned off: status" wait_for 5 ui_field_is .network.status 'Wi-Fi disabled'
+check "...the list gives way to an empty state" wait_for 5 ui_field_is '.panelContent | "\(.rows | length)|\(.wifiEmpty)"' '0|Wi-Fi is off'
+check "...the switch shows off" ui_field_is .panelContent.wifiSwitch.checked false
+nm set $nm_path $nm_iface WirelessHardwareEnabled false >/dev/null || true
+check "hardware switch off: status" wait_for 5 ui_field_is .network.status 'Wi-Fi disabled by hardware switch'
+check "...the switch is disabled" ui_field_is '.panelContent | "\(.wifiSwitch.enabled)|\(.wifiEmpty)"' 'false|Wi-Fi is blocked by a hardware switch'
+nm set $nm_path $nm_iface WirelessHardwareEnabled true >/dev/null || true
+nm set $nm_path $nm_iface WirelessEnabled true >/dev/null || true
+check "Wi-Fi back on: the networks return" wait_for 10 ui_field_is '.panelContent.rows | length' 5
+nm save "$wifi_dev" CafeGuest CafeGuest >/dev/null || true
+check "a saved network says Known" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "CafeGuest") | .status' 'Open · Known'
+home=$(nm save "$wifi_dev" HomeNet HomeNet | jq -r .) || true
+nm activate "$wifi_dev" "$ap_home" "$home" >/dev/null || true
+check "connected: the status is the SSID" wait_for 5 ui_field_is .network.status HomeNet
+check "...the bar icon shows its signal" ui_field_is .bars[0].buttons.network.icon network-wireless-signal-excellent-symbolic
+check "...the connected network is first and says Connected" ui_field_is '.panelContent.rows[0] | "\(.name)|\(.status)"' 'HomeNet|Connected'
+check "...subtitle follows" ui_field_is .panelContent.subtitle HomeNet
+nm ethernet-device eth0dev eth0 100 >/dev/null || true
+check "wired device connected: Ethernet section says so" wait_for 5 ui_field_is .panelContent.ethernet 'Ethernet connected on eth0'
+check "...Wi-Fi still names the status" ui_field_is .network.status HomeNet
+check "...panel settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 10b-network-connected "$net_crop"
+
+# Actions: each goes through NetworkManager (the mock) and comes back as
+# state.
+row_field() { # ssid jq-expr
+  hf --json ui inspect | jq -r --arg n "$1" ".panelContent.rows[] | select(.name == \$n) | $2"
+}
+row_click() { # ssid: click its action button
+  local xy
+  xy=$(row_field "$1" '.button | "\(.x) \(.y)"') || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
+check "row actions: Disconnect, Connect, and network settings for enterprise" ui_field_is '[.panelContent.rows[] | "\(.name)=\(.action)"] | join(",")' 'HomeNet=Disconnect,Neighbour 5G=Connect,CafeGuest=Connect,Office=Settings,Printer-Direct=Connect'
+row_click HomeNet || true
+check "Disconnect: HomeNet disconnects (Ethernet is the status now)" wait_for 5 ui_field_is .network.status 'Ethernet: eth0'
+check "...its row is a known network again" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "HomeNet") | "\(.status)|\(.action)"' 'Secured · Known|Connect'
+row_click CafeGuest || true
+check "Connect a saved network: CafeGuest connects" wait_for 5 ui_field_is .network.status CafeGuest
+check "...first in the list, Connected" wait_for 5 ui_field_is '.panelContent.rows[0] | "\(.name)|\(.status)|\(.action)"' 'CafeGuest|Connected|Disconnect'
+check "the Wi-Fi switch works now" ui_field_is .panelContent.wifiSwitch.enabled true
+click_target wifiSwitch || true
+check "...turning Wi-Fi off" wait_for 5 ui_field_is .network.wifiEnabled false
+click_target wifiSwitch || true
+check "...and on again" wait_for 5 ui_field_is .network.wifiEnabled true
+click_target settings || true
+check "settings: the first installed settings app is launched" wait_for 5 sh -c "grep -qx 'gnome-control-center network' '$launched'"
+check "...and the panel closes" wait_for 5 ui_field_is .panel null
+rm -f "$work/bin/gnome-control-center"
+hf panel open network >/dev/null || true
+check "network panel again" wait_for 5 ui_field_is .panelWindow.settled true
+click_target settings || true
+check "settings with none installed: the panel stays open and says so" wait_for 5 ui_field_is '"\(.panel.name)|\(.panelContent.launchError)"' 'network|No network settings app found'
+
+# Passwords: a new secured network asks in its row. Only the mock's dummy
+# secret works; ui inspect never shows what was typed.
+test_psk=hftestsecret
+row_click "Neighbour 5G" || true
+check "Connect on a new secured network opens a password field in its row" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | .password | "\(.open) \(.length)"' 'true 0'
+check "...without asking NetworkManager yet" sh -c "! grep -q 'AddAndActivateConnection' '$out/nm-mock.log'"
+key Escape || true
+check "Escape closes the field first" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | .password.open' false
+check "...and the panel stays open" ui_field_is .panel.name network
+row_click "Neighbour 5G" || true
+check "...reopened" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | .password.open' true
+type_text "badSecret7" || true
+check "typed text is not in ui inspect (only its length)" wait_for 5 ui_field_is '(tostring | contains("badSecret7") | not) and (.panelContent.rows[] | select(.name == "Neighbour 5G") | .password.length) == 10' true
+key Return || true
+check "a wrong password says so, keeping the field (emptied) open" wait_for 10 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | .password | "\(.open) \(.length) \(.message)"' 'true 0 Wrong password'
+snapshot 10c-network-wrong-password "$net_crop"
+check "...the password never reaches the mock's log" sh -c "! grep -q 'badSecret7' '$out/nm-mock.log'"
+type_text "$test_psk" || true
+check "...the right password typed" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | .password.length' ${#test_psk}
+key Return || true
+check "retry with the right password: connected" wait_for 10 ui_field_is .network.status 'Neighbour 5G'
+check "...the field is gone" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | "\(.status)|\(.password.open)"' 'Connected|false'
+check "...and neither password was logged" sh -c "! grep -q -e 'badSecret7' -e '$test_psk' '$out/nm-mock.log'"
+ap_lib=$(ap ap7 Library 02:00:00:00:00:07 2412 95 $wpa2) || true
+check "a new network appears" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Library") != null' true
+row_click Library || true
+check "...its password field" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .password.open' true
+type_text "draft" || true
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint RsnFlags u:0 >/dev/null || true
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint WpaFlags u:0 >/dev/null || true
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint Flags u:0 >/dev/null || true
+check "...security changes: the field and its draft are dropped" wait_for 10 ui_field_is '.panelContent.rows[] | select(.name == "Library") | "\(.status)|\(.password.open)|\(.password.length)"' 'Open|false|0'
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint RsnFlags u:$wpa2 >/dev/null || true
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint WpaFlags u:256 >/dev/null || true
+nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint Flags u:1 >/dev/null || true
+check "...secured again" wait_for 10 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .status' 'Secured'
+row_click Library || true
+check "...field open again" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .password.open' true
+nm RemoveAccessPoint "\"$wifi_dev\"" "\"$ap_lib\"" >/dev/null || true
+check "the network disappears: its row and field go" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Library") == null' true
+check "...no password field is left open" ui_field_is '[.panelContent.rows[].password.open] | any | not' true
+# One request at a time per row: Quickshell reports no attempt id, so a
+# second click can't be told apart from the first.
+nm save "$wifi_dev" Office Office nosecret >/dev/null || true
+# Strongest unconnected network, so its row is in view at every scale.
+nm set /org/freedesktop/NetworkManager/AccessPoint/ap6 org.freedesktop.NetworkManager.AccessPoint Strength y:99 >/dev/null || true
+check "a saved enterprise network offers Connect" wait_for 5 ui_field_is '.panelContent.rows[1] | "\(.name)|\(.action)"' 'Office|Connect'
+office_xy=$(row_field Office '.button | "\(.x) \(.y)"') || true
+# shellcheck disable=SC2086 # "x y"
+{ click $office_xy && click $office_xy; } || true
+check "...it fails without secrets: no password field, network settings instead" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Office") | "\(.password.open)|\(.status)|\(.action)"' 'false|Use network settings to connect|Settings'
+check "...a double click sent one request" test "$(grep -c 'ActivateConnection "/org/freedesktop/NetworkManager/Settings/Office"' "$out/nm-mock.log")" -eq 1
+ap_annex=$(ap ap8 Annex 02:00:00:00:00:08 2412 85 $wpa2) || true
+check "another new network" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Annex") != null' true
+row_click Annex || true
+check "...password field" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | .password.open' true
+type_text "badSecret7" || true
+key Return || true
+key Escape || true
+check "cancelled while a wrong password is checked: the late failure doesn't reopen it" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | "\(.busy)|\(.password.open)|\(.password.message)"' 'false|false|null'
+row_click Annex || true
+check "saved now (the failed attempt was kept): Connect asks for the password" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | "\(.password.open)|\(.password.message)"' 'true|Password needed'
+type_text "draft" || true
+nm set "$ap_annex" org.freedesktop.NetworkManager.AccessPoint Strength y:5 >/dev/null || true
+# shellcheck disable=SC2016 # jq variables
+check "a live re-sort moves the row, keeping its field and draft" wait_for 10 ui_field_is '[.panelContent.rows[].name][-1] as $last | (.panelContent.rows[] | select(.name == "Annex") | "\($last)|\(.password.open)|\(.password.length)")' 'Annex|true|5'
+# shellcheck disable=SC2016 # jq variables
+check "...and keeps the field in view" wait_for 5 ui_field_is '.panelContent as $p | $p.rows[] | select(.name == "Annex") | .password.field.y > $p.list.top and .password.field.y < $p.list.bottom' true
+e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
+check "a second output" wait_for 10 ui_field_is '.bars | length' 2
+other=$(hf --json ui inspect | jq -r '.bars[1].output') || true
+check "...its draft is there before the move" ui_field_is '.bars[0].panels | map(.draft // false) | any' true
+hf panel open network --output "$other" >/dev/null || true
+check "network moved straight to the other output: the old opening drops its draft at once" ui_field_is '.bars[0].panels | map(.draft // false) | any | not' true
+check "...the new opening is on the other output" wait_for 5 ui_field_is '.panel.output' "$other"
+hf panel close >/dev/null || true
+e2e_remove_output || true
+check "...back to one output" wait_for 10 ui_field_is '.bars | length' 1
+printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\n' "$launched" >"$work/bin/gnome-control-center"
+chmod +x "$work/bin/gnome-control-center"
+hf panel open network >/dev/null || true
+check "network panel once more" wait_for 5 ui_field_is .panelWindow.settled true
+launches=$(wc -l <"$launched")
+click_target settings || true
+hf panel open clock >/dev/null || true
+check "a settings lookup finishing after a switch still launches" wait_for 5 sh -c "[ \$(wc -l <'$launched') -gt $launches ]"
+check "...but doesn't close the panel opened since" ui_field_is .panel.name clock
+hf panel close >/dev/null || true
+hf panel open network >/dev/null || true
+check "...network panel again" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 10d-network-after-passwords "$net_crop"
+hf panel open clock >/dev/null || true
+check "switching to another panel stops scanning" wait_for 5 ui_field_is .network.scanning false
+hf panel close >/dev/null || true
+check "...and it closes" wait_for 5 ui_field_is .panel null
 
 new_ui=$(ui_pid) || true
 kill -TERM "$hf_pid"

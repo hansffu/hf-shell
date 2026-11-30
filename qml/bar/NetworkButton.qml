@@ -2,15 +2,15 @@ import QtQuick
 import qs.services
 import qs.widgets
 
-// Network status (placeholder until the backend network service lands).
-// Click toggles the network panel on this output.
+// Network status (NetworkStatus): icon by connection and signal, tooltip
+// the status text. Click toggles the network panel on this output.
 BarButton {
     id: button
 
     required property string output
 
     active: PanelState.isOpen("network", output)
-    tooltip: "Network status unavailable"
+    tooltip: NetworkStatus.status
     onClicked: PanelState.toggle("network", output)
 
     function inspect(): var {
@@ -20,7 +20,7 @@ BarButton {
     SymbolicIcon {
         id: icon
 
-        name: "network-wireless-symbolic"
+        name: NetworkStatus.icon
         color: button.foreground
         fallback: "NET"
     }

@@ -150,17 +150,21 @@ Depends: M1
 - [ ] Hidden without a present battery
 - [ ] Icon + percent; classes: charging; ≤10 % critical (danger text+bg); ≤20 % low (danger); ≤50 % medium (warning); else high
 - [ ] Tooltip "Battery NN%", Charging/On battery, time to full/empty as =Xh Ym=; no click action
-** TODO Network                                                      :preserve:
-- [X] Skeleton (for panel switching): bar button with a neutral =network-wireless-symbolic= icon, tooltip "Network status unavailable"; panel "Network" with the empty state "Network status isn't available yet"; no switches until the status service exists
-- [ ] Decide =Quickshell.Networking= (0.3.0, NetworkManager) vs Rust (zbus → NM) for gaps: VPN/WireGuard connections, saved-connection matching, add-and-activate :infra:
-- [ ] Bar: icon from primary connection (wifi strength / wired / offline); offline when networking disabled; "VPN"/"N VPN" label; tooltip status (+ " - VPN")
-- [ ] Status priority: Networking disabled → SSID → "Ethernet: <id>" → Wi-Fi unavailable → Wi-Fi disabled → Not connected
-- [ ] Toolbar: Wi-Fi switch (disabled when networking off / no device), rescan, settings launcher (first of nm-connection-editor, gnome-control-center network, systemsettings kcm_networkmanagement)
-- [ ] Ethernet section: "Ethernet connected on <iface>" or empty state
-- [ ] Wi-Fi list: one entry per SSID (strongest AP, live strength re-sort), active first → strength → name; row status "Connected" or "NN% signal - Secured/Open - Known"; scroll after 3.5 rows
-- [ ] Connect known SSID via saved connection; unknown via add-and-activate letting NM secret agent prompt — close panels first; disconnect
-- [ ] VPN list: saved =vpn= + =wireguard=, active first then name; "Connected on <iface>"/"Disconnected"; connect/disconnect; scroll after 2.5 rows
-- [ ] Coalesce list refreshes on connection add/remove signals
+** WIP Network                                                       :preserve:
+User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown secured network asks for its password inside the panel (not a secret agent); the settings app is launched from QML (=services/AppLauncher=, no Rust).
+- [X] Skeleton (for panel switching), replaced by the real panel below
+- [X] Decide =Quickshell.Networking= vs Rust: Quickshell (user). Gaps accepted: no VPN/WireGuard, no global networking switch
+- [X] =services/NetworkStatus=: Wi-Fi device (connected one, else first), connected wired device, networks (one per SSID, connected → strength → name, live re-sort), status priority SSID → "Ethernet: <iface>" → Wi-Fi unavailable → "Wi-Fi disabled by hardware switch" → "Wi-Fi disabled" → Not connected; "Network status unavailable" without NetworkManager (Quickshell picks its backend once per UI start)
+- [X] Bar: icon by signal bucket (none/weak/ok/good/excellent) / wired / offline; tooltip = status
+- [X] Toolbar: Wi-Fi switch (hidden without a Wi-Fi device, disabled by a hardware block), settings launcher (first installed of nm-connection-editor, gnome-control-center network, systemsettings kcm_networkmanagement; panel closes once started; "No network settings app found" inline). Scanning only while the network panel is the open one (no rescan button)
+- [X] Ethernet section only while a wired connection is up ("Ethernet connected on <iface>"; user); Wi-Fi section empty states (no device / blocked / off / none found)
+- [X] Wi-Fi rows (=ScriptModel= of the Network objects: re-sorts move rows): strength icon, signal percentage on the name line (user), status "Connected" / "Secured/Open · Known" / Connecting…; Connect (saved, open, or PSK types), Disconnect, Settings for enterprise/WEP/unknown; scroll after 3.5 rows
+- [X] Password in the row for unknown PSK networks (=connectWithPsk=): Enter/Connect submits, Escape closes the field first; "Password needed" (saved network without secret) vs "Wrong password" (after a submitted one); a cancelled attempt's late failure is ignored; field and draft dropped on success, cancel, security change, the network disappearing, and dismissal/switch; never in =ui inspect= (length only), screenshots (dots) or logs
+- [X] E2E: private system bus + python-dbusmock NetworkManager (=tests/e2e/nm-mock.py=, gaps of the template filled there, PSK redacted from its log, only a dummy secret accepted); no-NM and NM cases in separate UI lifetimes
+- [ ] "Wi-Fi unavailable" (NM running, no Wi-Fi device) is not covered in e2e: the template can't remove a device
+- [ ] NetworkManager restart recovery: Quickshell 0.3.2 fixed "networking state breaking after restarting NetworkManager"; with the 0.3.0 contract that is upstream — not tested
+- [ ] Manual check on real NetworkManager (user): list and signal, connect known/open, wrong then right password, disconnect, rfkill/hardware switch, settings app; mock signal ordering may differ from real NM
+- [ ] VPN list and "N VPN" bar label (AGS had them): dropped with Quickshell-only; revisit if wanted (needs NM VPN connections, e.g. a small Rust service)
 ** WIP Bluetooth (Quickshell.Bluetooth)                              :preserve:
 - [X] =services/BluetoothStatus= (default adapter, paired devices, connected count — reactive per device); bar button with active/disabled icon, count label when powered and > 0, AGS tooltips; panel header subtitle (Known devices / Adapter powered off / Adapter unavailable)
 - [X] Devices section placeholder: "Bluetooth is not available" / "Bluetooth is powered off" / "No paired devices" (only when the adapter has none) / "Device list not implemented yet (N paired)". E2E covers only the unavailable state (no system bus in the session)

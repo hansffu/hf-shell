@@ -35,7 +35,9 @@ hf-shell <command> ──────▶ same socket (CLI client)
 | | A CLI command must work even when the UI is down |
 
 Prefer Quickshell built-ins over reimplementing them in Rust. QML must not
-poll files or keep long-lived helper processes — ask the backend. Rust must not
+poll files or keep long-lived helper processes — ask the backend. Starting a
+desktop app (e.g. a settings app) is fine from QML: `services/AppLauncher`
+(`Quickshell.execDetached`, first installed of a candidate list). Rust must not
 make layout decisions.
 
 ## Protocol (`src/protocol.rs` ↔ `qml/services/Backend.qml`)
@@ -182,6 +184,14 @@ Use the lowest layer that can express the behaviour:
   resulting events). Desktop entries/icons come only from `fixtures/data`
   (`XDG_DATA_DIRS`), with `HF_SHELL_ICON_THEME=HfTest`.
 - Hover: `hover X Y SECONDS` (background; sets `hover_pid`) for tooltips.
+- System D-Bus services: the scenario runs a private system bus
+  (`e2e_start_system_bus`, `DBUS_SYSTEM_BUS_ADDRESS`) and python-dbusmock
+  templates on it, driven by small helpers (`tests/e2e/nm-mock.py` for
+  NetworkManager: devices, access points, saved/active connections; fill
+  template gaps there). Quickshell picks some backends once per UI start
+  (Networking): start the mock before a UI (re)start. Keep secrets out of
+  logs (the NM mock log redacts PSKs).
+- Typing: `type_text TEXT` (wtype) into the focused field.
 - Multi-monitor: `e2e_add_output` / `e2e_remove_output` hotplug HEADLESS-2
   (`swaymsg`); snapshots capture HEADLESS-1 (`snap_output=HEADLESS-2 snapshot …`
   for the other one, with an explicit crop).
