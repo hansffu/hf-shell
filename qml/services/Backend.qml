@@ -23,6 +23,10 @@ Singleton {
     property var outputs: ({ primary: [] })
     // Resolved primary output (connector name) or "" while unknown.
     property string primaryOutput: ""
+    // The primary output without the settings override, and the override
+    // ("" for automatic; may name a disconnected output).
+    property string primaryAutomatic: ""
+    property string primaryOverride: ""
     // PipeWire audio devices and their profiles (see protocol.rs).
     property var audioDevices: ({ connected: false, devices: [] })
 
@@ -64,6 +68,7 @@ Singleton {
             },
             iconTheme: Quickshell.env("QS_ICON_THEME") ?? null,
             primaryOutput: root.primaryOutput || null,
+            primaryOverride: root.primaryOverride || null,
             screens: Quickshell.screens.map(screen => screen.name),
             network: NetworkStatus.inspect(),
             bluetooth: BluetoothStatus.inspect(),
@@ -134,7 +139,11 @@ Singleton {
         "state.niri.apps": params => Niri.apps = params,
         // A niri event that closes an open panel (no-op when none is open).
         "niri.dismiss_panels": params => PanelState.closeAll(),
-        "state.primary_output": params => root.primaryOutput = params.name ?? "",
+        "state.primary_output": params => {
+            root.primaryOutput = params.name ?? "";
+            root.primaryAutomatic = params.automatic ?? "";
+            root.primaryOverride = params.override ?? "";
+        },
         "state.audio.devices": params => root.audioDevices = params
     })
 

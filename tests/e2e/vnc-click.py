@@ -4,6 +4,7 @@ Usage: vnc-click.py SOCKET X Y [X Y ...]   (physical pixels of the output)
        vnc-click.py --hover SECONDS SOCKET X Y   (move there, stay, no click)
        vnc-click.py --scroll up|down SOCKET X Y  (one wheel step there)
        vnc-click.py --drag SOCKET X1 Y1 X2 Y2    (press, move, release)
+       vnc-click.py --right SOCKET X Y           (right click)
 
 Headless sway has no input devices. One-shot tools (wlrctl) create a virtual
 pointer, click and destroy it before the client has bound wl_pointer, so
@@ -22,7 +23,11 @@ def main() -> None:
     args = sys.argv[1:]
     hover = scroll = None
     drag = False
-    if args[:1] == ["--hover"]:
+    button = 1
+    if args[:1] == ["--right"]:
+        button = 4  # RFB button 3
+        args = args[1:]
+    elif args[:1] == ["--hover"]:
         hover = float(args[1])
         args = args[2:]
     elif args[:1] == ["--scroll"]:
@@ -64,7 +69,7 @@ def main() -> None:
     def pointer(buttons: int, x: int, y: int) -> None:
         s.sendall(struct.pack(">BBHH", 5, buttons, x, y))
 
-    time.sleep(0.3)  # let clients see the new pointer capability
+    time.sleep(0.1)  # let clients see the new pointer capability
     if hover is not None:
         pointer(0, coords[0], coords[1])
         time.sleep(hover)
@@ -76,7 +81,7 @@ def main() -> None:
         pointer(scroll, coords[0], coords[1])
         time.sleep(0.05)
         pointer(0, coords[0], coords[1])
-        time.sleep(0.2)
+        time.sleep(0.05)
         s.close()
         return
     if drag:
@@ -89,16 +94,16 @@ def main() -> None:
             pointer(1, x1 + (x2 - x1) * i // 10, y1 + (y2 - y1) * i // 10)
             time.sleep(0.02)
         pointer(0, x2, y2)
-        time.sleep(0.2)
+        time.sleep(0.05)
         s.close()
         return
     for x, y in zip(coords[::2], coords[1::2]):
         pointer(0, x, y)
         time.sleep(0.1)
-        pointer(1, x, y)
+        pointer(button, x, y)
         time.sleep(0.05)
         pointer(0, x, y)
-        time.sleep(0.2)
+        time.sleep(0.05)
     s.close()
 
 

@@ -6,7 +6,7 @@ import QtQuick
 Item {
     // PanelHost scales its open/close animation by this: slow enough for the
     // e2e scenario to observe intermediate states.
-    readonly property real animationScale: 10
+    readonly property real animationScale: 5
 
     implicitWidth: 240
     implicitHeight: 120

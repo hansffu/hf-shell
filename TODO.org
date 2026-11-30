@@ -55,8 +55,8 @@ Depends: panel framework
 * TODO M1 leftovers (moved to their first consumer)
 - [X] Dropdown/select component (AGS =Select.tsx=): =widgets/Select= opens inline (the panel grows; scrolls itself into view), fires only on a user's different choice, keeps its options while open
 - [X] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible (M2: rule in =services/niri.rs=, =niri.dismiss_panels= event; "opened" = a new window id after the initial window list, not a title change)
-- [ ] Escape from nested popups (tray menus, dropdowns) closes them first → dropdowns done (Select takes focus while open); tray menus with the tray
-- [ ] Settings-panel override of the primary output → M3 settings panel
+- [X] Escape from nested popups (tray menus, dropdowns) closes them first: Select takes focus while open; the tray menu panel goes back from a submenu first
+- [X] Settings-panel override of the primary output (M3 settings panel)
 - [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes → M3/M4
 - [ ] Per-monitor widgets: notification button panel placement, screen toolkit pins → M4/M5 (workspaces, workspace apps: done in M2)
 - [X] =HF_SHELL_ICON_THEME= (default Papirus-Dark): Quickshell 0.3.0 reads =QS_ICON_THEME= at startup (=launch.cpp=); the supervisor sets it (M2, e2e-tested with a fixture theme)
@@ -187,19 +187,26 @@ User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown
 - [ ] Connect/disconnect errors: QML gets no error detail; Quickshell 0.3 logs the D-Bus error and restores the state (AGS logged them too). A request BlueZ never answers leaves the row in Connecting… until BlueZ changes state
 - [ ] Adapter add/remove at runtime and BlueZ restart: not covered in e2e
 - [ ] Manual check on real BlueZ (user): list, connect/disconnect, battery, power, manager app
-** TODO System tray (Quickshell.Services.SystemTray)                 :preserve:
+** DONE System tray (Quickshell.Services.SystemTray)                 :preserve:
 Depends: M1 primary output, panel framework
-- [ ] Only on the primary output's bar; hidden when empty; 1.5rem top margin
-- [ ] Sort by label (tooltip → title → id); 18px icon; tooltip
-- [ ] Left click =activate=; right click shows the dbusmenu (=QsMenuOpener= / =display()=); menu counts as a panel (Escape/niri close)
+- [X] Only on the primary output's bar (follows a primary change); hidden when empty; 1.5rem below the apps
+- [X] Sort by label (tooltip → title → id); 18px icon; tooltip
+- [X] Left click =activate= (menu-only items open the menu); right click opens the dbusmenu (=QsMenuOpener=) as the "tray" panel anchored on the item: submenus replace the list with Back, Escape goes back first, choosing an entry triggers it and closes the panel
+- [X] e2e: a python-dbusmock StatusNotifierItem + dbusmenu on a private session bus (=sni-mock.py=)
+- [ ] Parent menus are kept open while a submenu shows (Quickshell 0.3 drops a closed menu's children); four levels deep at most
+- [ ] Checkbox/radio entries show only a ✓ prefix; entry icons not shown
 - [ ] No middle-click/scroll in AGS — consider adding =secondaryActivate=/scroll :new:
-** TODO Settings panel                                               :preserve:
+- [ ] Manual check with real tray apps (nm-applet, Slack, …)
+** DONE Settings panel                                               :preserve:
 Depends: M1 primary output
-- [ ] Gear button → "Settings" → "Displays": "Primary monitor" dropdown: "Automatic (<current>)", connected outputs "<model> (<connector>)", stale setting "<connector> (disconnected)"
-- [ ] Setting overrides =[outputs] primary=; owned by backend
-- [ ] Persist the choice (AGS kept it in memory only) — decide; if persisted, store under =$XDG_STATE_HOME/hf-shell/= :fix:
-** TODO Bar layout parity                                            :preserve:
-- [ ] Top: clock, notification button, Slack, workspace apps, tray (primary); centre: workspaces; bottom: screen toolkit, capture stop, system monitor, network, bluetooth, sound, power, settings
+- [X] Gear button (bottom) → "Settings" → "Displays": "Primary monitor" dropdown: "Automatic (<current>)", connected outputs "<model> (<connector>)", stale setting "<connector> (disconnected)"
+- [X] Setting overrides =[outputs] primary= while connected; owned by the backend (=outputs.set_primary=, =state.primary_output= carries =automatic= and =override=)
+- [X] Persisted in =$XDG_STATE_HOME/hf-shell/primary-output= (decided: AGS kept it in memory only) :fix:
+- [ ] Headless outputs report the model "Unknown"; check real model names on niri
+- [ ] The choice applies at once and is saved in the background (serialized, atomic): a backend exit right after choosing, or a disk error (logged), keeps the previous saved choice
+** DONE Bar layout parity                                            :preserve:
+- [X] Existing widgets in AGS order: top clock, workspace apps, tray (primary); centre workspaces; bottom network, bluetooth, sound, power, settings
+- [ ] Later slots: notification button and Slack (top, after the clock); screen toolkit, capture stop, system monitor (bottom, above network) → M4/M5
 
 * TODO M4 Notifications and OSD
 ** TODO Notification server (Quickshell.Services.Notifications)      :preserve:
@@ -312,7 +319,7 @@ Depends: M1 panel framework
 - [ ] Rust unit tests for every ported rule (sorting, thresholds, parsing)
 - [ ] Integration test: backend + fake UI client over the socket (exists for ping, primary output, niri with a fake niri socket; extend per service)
 - [ ] =qmllint= in =nix flake check= (needs Quickshell type info + =qs.*= import resolution, e.g. via Quickshell's generated =.qmlls.ini=/vfs)
-- [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md
+- [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md; e2e budget ~60 s with the build, main paths only (no edge-case/race coverage), =--scale 2= only for new primitives; =HF_E2E_TIMING= finds slow checks
 - [X] =tests/e2e/shot.sh= (was =hf-shell-shot=): ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
 - [X] Fix: bar surface was created opaque before the theme arrived, so =background_opacity= never applied (=surfaceFormat.opaque: false=; e2e check added)
 - [X] Headless e2e test: =tests/e2e/headless.sh= (was =hf-shell-e2e=; headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox

@@ -211,11 +211,10 @@ async fn run_shell() -> Result<ExitCode> {
 
     let config_path = config::config_path();
     let config = config_watch::spawn(config_path.clone());
-    let shared = Arc::new(server::Shared::new(
-        config,
-        config_path,
-        paths.socket.clone(),
-    ));
+    let shared = Arc::new(
+        server::Shared::new(config, config_path, paths.socket.clone())
+            .with_override_file(services::outputs::override_path()),
+    );
     let niri = shared.niri.clone();
     tokio::spawn(async move { niri.run(services::niri_ipc::Discovery::from_env()).await });
     let audio = shared.audio.clone();

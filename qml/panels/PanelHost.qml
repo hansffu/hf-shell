@@ -311,6 +311,8 @@ Item {
             bluetooth: bluetoothPanel,
             network: networkPanel,
             sound: soundPanel,
+            settings: settingsPanel,
+            tray: trayPanel,
             kit: PanelState.kitFixture ? kitPanel : null
         })
 
@@ -336,6 +338,18 @@ Item {
         id: soundPanel
 
         SoundPanel {}
+    }
+
+    Component {
+        id: settingsPanel
+
+        SettingsPanel {}
+    }
+
+    Component {
+        id: trayPanel
+
+        TrayPanel {}
     }
 
     // E2E-only panel (HF_SHELL_E2E_KIT_PANEL): fixture content in the shared

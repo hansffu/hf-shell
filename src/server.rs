@@ -23,7 +23,7 @@ use crate::config::Config;
 use crate::protocol::{HelloParams, Kind, Message, Role, RpcError, code, method};
 use crate::services::audio_devices::AudioDevices;
 use crate::services::niri_ipc::Niri;
-use crate::services::outputs::resolve_primary;
+use crate::services::outputs::{self, Primary};
 
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const UI_REQUEST_TIMEOUT: Duration = Duration::from_secs(1);
@@ -36,6 +36,11 @@ pub struct Shared {
     pub socket_path: PathBuf,
     pub niri: Arc<Niri>,
     pub audio: Arc<AudioDevices>,
+    /// The settings panel's primary output, and where it is saved (none in
+    /// tests that don't need it).
+    primary_override: watch::Sender<Option<String>>,
+    override_file: Option<PathBuf>,
+    override_save: Arc<tokio::sync::Mutex<()>>,
     started: Instant,
     next_conn: AtomicU64,
     ui: Mutex<Option<UiLink>>,
@@ -63,6 +68,9 @@ impl Shared {
             socket_path,
             niri: Arc::new(Niri::default()),
             audio: Arc::new(AudioDevices::default()),
+            primary_override: watch::Sender::new(None),
+            override_file: None,
+            override_save: Arc::default(),
             started: Instant::now(),
             next_conn: AtomicU64::new(1),
             ui: Mutex::new(None),
@@ -83,8 +91,49 @@ impl Shared {
             .unwrap_or_default()
     }
 
+    /// Keep the primary-output override in `path` (loaded now, saved on change).
+    pub fn with_override_file(mut self, path: PathBuf) -> Self {
+        self.primary_override
+            .send_replace(outputs::load_override(&path));
+        self.override_file = Some(path);
+        self
+    }
+
+    fn primary(&self, config: &Config, screens: &[String]) -> Primary {
+        outputs::primary(
+            &config.outputs.primary,
+            self.primary_override.borrow().as_deref(),
+            screens,
+        )
+    }
+
     fn primary_output(&self) -> Option<String> {
-        resolve_primary(&self.config.borrow().outputs.primary, &self.screens())
+        self.primary(&self.config.borrow(), &self.screens()).name
+    }
+
+    /// Apply a settings choice at once and save it. Saves run one at a time
+    /// and each writes the latest choice, so the file ends up with the last
+    /// one however quickly choices follow each other.
+    fn set_primary_override(&self, name: Option<String>) {
+        if !self.primary_override.send_if_modified(|current| {
+            let changed = *current != name;
+            *current = name.clone();
+            changed
+        }) {
+            return;
+        }
+        let Some(path) = self.override_file.clone() else {
+            return;
+        };
+        let latest = self.primary_override.subscribe();
+        let lock = self.override_save.clone();
+        tokio::spawn(async move {
+            let _guard = lock.lock().await;
+            let name = latest.borrow().clone();
+            if let Err(err) = outputs::save_override(&path, name.as_deref()).await {
+                tracing::warn!(%err, path = %path.display(), "saving the primary output failed");
+            }
+        });
     }
 }
 
@@ -209,7 +258,9 @@ async fn ui_session(
         json!(config.outputs),
     ));
     // Unconditional, even when null: this UI has reported no screens yet.
-    let mut sent_primary = resolve_primary(&config.outputs.primary, &[]);
+    let mut override_rx = shared.primary_override.subscribe();
+    override_rx.borrow_and_update();
+    let mut sent_primary = shared.primary(&config, &[]);
     send(primary_message(&sent_primary));
     let mut niri_workspaces = shared.niri.subscribe_workspaces();
     let mut niri_apps = shared.niri.subscribe_apps();
@@ -234,7 +285,7 @@ async fn ui_session(
     ));
     let mut sent = config;
     let mut push_primary = |config: &Config, screens: &[String]| {
-        let primary = resolve_primary(&config.outputs.primary, screens);
+        let primary = shared.primary(config, screens);
         if primary != sent_primary {
             send(primary_message(&primary));
             sent_primary = primary;
@@ -269,6 +320,10 @@ async fn ui_session(
                     push_primary(&config, &shared.screens());
                 }
                 sent = config;
+            },
+            Ok(()) = override_rx.changed() => {
+                override_rx.borrow_and_update();
+                push_primary(&sent, &shared.screens());
             },
             Ok(()) = niri_workspaces.changed() => {
                 let view = niri_workspaces.borrow_and_update().clone();
@@ -312,8 +367,8 @@ async fn ui_session(
     tracing::info!(conn, "UI disconnected");
 }
 
-fn primary_message(name: &Option<String>) -> Message {
-    Message::notification(method::STATE_PRIMARY_OUTPUT, json!({ "name": name }))
+fn primary_message(primary: &Primary) -> Message {
+    Message::notification(method::STATE_PRIMARY_OUTPUT, json!(primary))
 }
 
 /// Handle one line from the UI connection `conn`. Returns the new screen list
@@ -353,6 +408,15 @@ fn handle_ui_line(line: &str, conn: u64, shared: &Shared) -> Option<Vec<String>>
                 _ => tracing::warn!("audio.set_profile without a device and index"),
             }
         }
+        Kind::Notification {
+            method: method::OUTPUTS_SET_PRIMARY,
+        } => match msg.params.as_ref().and_then(|p| p.get("name")) {
+            Some(Value::String(name)) if !name.is_empty() => {
+                shared.set_primary_override(Some(name.clone()))
+            }
+            Some(Value::Null) | Some(Value::String(_)) => shared.set_primary_override(None),
+            _ => tracing::warn!("outputs.set_primary without a name"),
+        },
         Kind::Notification {
             method: method::UI_SCREENS,
         } => {
@@ -582,7 +646,10 @@ mod tests {
         let socket = dir.path().join("test.sock");
         let listener = UnixListener::bind(&socket).unwrap();
         let (config, config_rx) = watch::channel(Config::default());
-        let shared = Arc::new(Shared::new(config_rx, "config.toml".into(), socket.clone()));
+        let shared = Arc::new(
+            Shared::new(config_rx, "config.toml".into(), socket.clone())
+                .with_override_file(dir.path().join("primary-output")),
+        );
         let niri = shared.niri.clone();
         let audio = shared.audio.clone();
         let discovery = niri_tests::discovery(&dir.path().join("niri.sock"));
@@ -698,6 +765,64 @@ mod tests {
         );
         expect_primary(&mut ui, json!("DP-1")).await;
         assert_eq!(status_primary(&h.socket).await, json!("DP-1"));
+    }
+
+    #[tokio::test]
+    async fn the_primary_override_is_pushed_and_saved() {
+        let h = start().await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut ui).await;
+        report_screens(&mut ui, &["DP-1", "HDMI-A-1"]).await;
+        expect_primary(&mut ui, json!("DP-1")).await;
+
+        let set = |name: Value| {
+            Message::notification(method::OUTPUTS_SET_PRIMARY, json!({ "name": name }))
+        };
+        ui.send(set(json!("HDMI-A-1"))).await;
+        let pushed = expect_push(&mut ui, method::STATE_PRIMARY_OUTPUT).await;
+        assert_eq!(
+            pushed,
+            json!({ "name": "HDMI-A-1", "automatic": "DP-1", "override": "HDMI-A-1" })
+        );
+        let file = h._dir.path().join("primary-output");
+        for _ in 0..50 {
+            if file.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "HDMI-A-1\n");
+
+        ui.send(set(Value::Null)).await;
+        expect_primary(&mut ui, json!("DP-1")).await;
+
+        // Quick choices: the file ends up with the last one.
+        ui.send(set(json!("HDMI-A-1"))).await;
+        ui.send(set(Value::Null)).await;
+        ui.send(set(json!("DP-1"))).await;
+        ui.send(set(Value::Null)).await;
+        expect_no_push_after_primary(&mut ui, &h.socket).await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(outputs::load_override(&file), None);
+    }
+
+    /// Drain primary-output pushes until the UI is idle.
+    async fn expect_no_push_after_primary(ui: &mut Client, socket: &std::path::Path) {
+        let mut cli = Client::connect(socket, "cli").await;
+        let call = tokio::spawn(async move { cli.call(method::UI_PING, None).await });
+        loop {
+            let msg = ui.recv().await;
+            if msg.method.as_deref() == Some(method::UI_PING) {
+                ui.send(Message::response(
+                    msg.id.unwrap(),
+                    Ok(json!({ "pong": true })),
+                ))
+                .await;
+                break;
+            }
+            assert_eq!(msg.method.as_deref(), Some(method::STATE_PRIMARY_OUTPUT));
+        }
+        call.await.unwrap().unwrap();
     }
 
     #[tokio::test]

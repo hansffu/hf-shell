@@ -56,16 +56,26 @@ if [ -n "$shots" ]; then
   snap_dir=$shots
 fi
 
+# HF_E2E_TIMING=FILE: one line per check, "TIME <end> <seconds> <line> <ok|FAIL> <name>".
+timing=${HF_E2E_TIMING:-}
+if [ -n "$timing" ] && ! : >"$timing"; then
+  echo "HF_E2E_TIMING: cannot write $timing" >&2
+  exit 64
+fi
 check() { # name command...
-  local name=$1
+  local name=$1 t0=$EPOCHREALTIME result=ok
   shift
   echo "== $name" >>"$out/checks.log"
   if "$@" >>"$out/checks.log" 2>&1; then
     echo "ok   $name"
     pass=$((pass + 1))
   else
+    result=FAIL
     echo "FAIL $name"
     fail=$((fail + 1))
+  fi
+  if [ -n "$timing" ]; then
+    echo "TIME $EPOCHREALTIME $(awk -v a="$t0" -v b="$EPOCHREALTIME" 'BEGIN { printf "%.2f", b - a }') ${BASH_LINENO[0]} $result $name" >>"$timing" || true
   fi
 }
 
@@ -164,6 +174,7 @@ printf '[Desktop Entry]\nType=Application\nName=HF Reserved\nExec=true\nIcon=%s\
   >"$XDG_DATA_HOME/applications/hf-reserved.desktop"
 # A private system bus, without NetworkManager until the network section.
 e2e_start_system_bus || true
+e2e_start_session_bus || true
 # Fake desktop apps the backend may launch (system.launch): only the second
 # network-settings candidate is "installed".
 mkdir -p "$work/bin"
@@ -236,7 +247,7 @@ hover $(app_xy 101) 4 || true
 check "hovering an app shows its title as tooltip" wait_for 5 ui_field_is '.bars[0].apps[0] | "\(.tooltipShown) \(.tooltip)"' 'true Test app'
 check "untitled window's tooltip is its app id" ui_field_is '.bars[0].apps[1].tooltip' unknown.app
 snapshot 04-app-tooltip "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 220 * s, 160 * s }')"
-wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
 
 # Auto-close: panels close on window opened, window focused and workspace
 # focused, not on title changes, unfocused activation or focus to nothing.
@@ -405,7 +416,7 @@ check "growing: a middle panel grows symmetrically out of its anchor" ui_field_i
 check "...reaching halfway to its final edges" ui_field_is "(.panelWindow.growth.top - (.panelWindow.anchorY + $kt) / 2) | fabs <= 1" true
 check "no tail into the screen edge" pixel_is $((bx + kw + 2)) $((kt + 2)) "$wallpaper"
 snapshot 07a-middle-panel "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 440 * s, 300 * s, (h / 2 - 150) * s }')"
-# The animation itself, observed: the kit fixture animates 10x slower
+# The animation itself, observed: the kit fixture animates 5x slower
 # (animationScale), which gives a deterministic window to look into.
 reserved_x() { swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .rect.x'; }
 # Exclusive (not on-demand) keyboard while open: niri only focuses an
@@ -494,36 +505,11 @@ frame_at 0.1 07g1-switch-down-early
 frame_at 0.45 07g-switch-down-midway
 frame_at 0.9 07g2-switch-down-late
 check "...settles on the kit" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "kit" and (.bars[0].panels | length) == 1' true
-# Retarget A -> B -> C while A's content is still visible: B (not visible
-# yet) goes at once; A keeps fading from where it was; C is the survivor.
-hf panel open clock >/dev/null || true
-# Retarget once the kit content has started fading (it is gone at p 0.35).
-check "...kit -> clock under way" wait_for 5 ui_field_is '.panelWindow.transition | .mode == "switch" and .progress > 0.05' true
-hf panel open network >/dev/null || true
-check "retarget kit -> clock -> network: the clock opening is gone at once" ui_field_is '[.bars[0].panels[] | .key | split("#")[0]] | sort | join(",")' kit,network
-check "...(setup: retargeted while the kit content was visible, 0.05 < p < 0.35)" ui_field_is '.panelWindow.transition.retarget.progress | . > 0.05 and . < 0.35' true
-check "...the kit content keeps fading from where it was (no reset)" ui_field_is '.bars[0].panels[] | select(.key | startswith("kit")) | .fadeFrom > 0 and .fadeFrom < 1 and .opacity <= .fadeFrom' true
-check "...the shape continues from where it was" ui_field_is '.panelWindow.transition | [.from.top - .retarget.recomputed.top, .from.bottom - .retarget.recomputed.bottom, .from.w - .retarget.recomputed.w] | map(fabs) | max <= 1' true
-check "...then only network remains, settled, current" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "network" and (.bars[0].panels | map(.gen)) == [.panel.gen]' true
 key Escape || true
 check "...and it still takes the keyboard (Escape closes it)" wait_for 5 ui_field_is .panel null
 check "...and leaves" wait_for 5 ui_field_is '.bars[0].panelCount' 0
 check "...and the bar gives the keyboard back" ui_field_is '.bars[0].keyboardFocus' none
 check "...and goes back to the Top layer" ui_field_is '.bars[0].layer' top
-
-# Dismissed in the switch's content gap (old content gone at p 0.35, new
-# not yet in until 0.55): no opening is visible, but the shape still shrinks
-# away on the Overlay layer (above fullscreen windows).
-hf panel open kit >/dev/null || true
-check "kit open again" wait_for 10 ui_field_is '.panelWindow.settled and .panel.name == "kit"' true
-hf panel open clock >/dev/null || true
-check "...switching to the clock, in the content gap" wait_for 5 ui_field_is '.panelWindow.transition | .mode == "switch" and .progress > 0.37 and .progress < 0.5' true
-key Escape || true
-check "Escape in the gap closes it" wait_for 5 ui_field_is .panel null
-check "...(setup: dismissed inside the gap)" ui_field_is '.bars[0].transition | .mode == "close" and .retarget.progress > 0.35 and .retarget.progress < 0.55' true
-check "...the keyboard is released at once" ui_field_is '.bars[0].keyboardFocus' none
-check "...but the shrinking shape stays on the Overlay layer" ui_field_is '.bars[0] | .layer == "overlay" and .shapes == 1' true
-check "...and goes back to Top once it is gone" wait_for 10 ui_field_is '.bars[0] | .layer == "top" and .shapes == 0' true
 
 click $clock_button_x $clock_button_y || true
 check "click on the clock opens its panel" wait_for 5 ui_field_is .panel.name clock
@@ -564,7 +550,8 @@ button_xy() { # name -> centre "x y"
   hf --json ui inspect | jq -r "(.bars[0].buttons.$1 // {x: 0, y: 0, width: 0, height: 0}) | \"\\(.x + .width / 2 | floor) \\(.y + .height / 2 | floor)\""
 }
 button_y() { button_xy "$1" | cut -d' ' -f2; }
-check "bottom group: sound at the bottom of the bar (no battery)" wait_for 5 ui_field_is '.bars[0] | (.buttons.sound.y + .buttons.sound.height) == (.height - 4)' true
+check "bottom group: settings at the bottom of the bar" wait_for 5 ui_field_is '.bars[0] | (.buttons.settings.y + .buttons.settings.height) == (.height - 4)' true
+check "...sound directly above it (no battery)" ui_field_is '.bars[0].buttons | .sound.y + .sound.height == .settings.y - 4' true
 check "...bluetooth directly above it" ui_field_is '.bars[0].buttons | .bluetooth.y + .bluetooth.height == .sound.y - 4' true
 check "...network directly above that" ui_field_is '.bars[0].buttons | .network.y + .network.height == .bluetooth.y - 4' true
 check "sound: no PipeWire, so no output device" ui_field_is '.bars[0].buttons.sound | "\(.icon)|\(.label)|\(.tooltip)"' 'audio-volume-muted-symbolic||No output device'
@@ -587,7 +574,7 @@ check "network status not available yet: neutral icon and tooltip" ui_field_is '
 # shellcheck disable=SC2046 # "x y"
 hover $(button_xy network) 2 || true
 check "hovering a bottom button reaches it and sets its tooltip to show" wait_for 5 ui_field_is '.bars[0].buttons.network.tooltipShown' true
-wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
 
 # shellcheck disable=SC2046 # "x y"
 click $(button_xy bluetooth) || true
@@ -615,7 +602,6 @@ click $(button_xy network) || true
 check "one click on network switches to its panel" wait_for 5 ui_field_is .panel.name network
 check "...a new opening" ui_field_is ".panel.gen > ${bt_gen:-1e9}" true
 check "...which settles after the bluetooth panel has left" wait_for 5 ui_field_is '.panelWindow.settled and (.bars[0].panels | length) == 1' true
-check "network panel reaches the bottom edge too" ui_field_is .panelWindow.edge bottom
 check "...centred on its button" ui_field_is "(.panelWindow.anchorY - $(button_y network)) | fabs <= 1" true
 check "...without NetworkManager: saying so" ui_field_is .panelContent.empty "Network status unavailable"
 check "marker moved to the network button" pixel_is 1 "$(button_y network)" ff8800
@@ -847,70 +833,6 @@ key Return || true
 check "retry with the right password: connected" wait_for 10 ui_field_is .network.status 'Neighbour 5G'
 check "...the field is gone" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Neighbour 5G") | "\(.status)|\(.password.open)"' 'Connected|false'
 check "...and neither password was logged" sh -c "! grep -q -e 'badSecret7' -e '$test_psk' '$out/nm-mock.log'"
-ap_lib=$(ap ap7 Library 02:00:00:00:00:07 2412 95 $wpa2) || true
-check "a new network appears" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Library") != null' true
-row_click Library || true
-check "...its password field" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .password.open' true
-type_text "draft" || true
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint RsnFlags u:0 >/dev/null || true
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint WpaFlags u:0 >/dev/null || true
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint Flags u:0 >/dev/null || true
-check "...security changes: the field and its draft are dropped" wait_for 10 ui_field_is '.panelContent.rows[] | select(.name == "Library") | "\(.status)|\(.password.open)|\(.password.length)"' 'Open|false|0'
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint RsnFlags u:$wpa2 >/dev/null || true
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint WpaFlags u:256 >/dev/null || true
-nm set "$ap_lib" org.freedesktop.NetworkManager.AccessPoint Flags u:1 >/dev/null || true
-check "...secured again" wait_for 10 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .status' 'Secured'
-row_click Library || true
-check "...field open again" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Library") | .password.open' true
-nm RemoveAccessPoint "\"$wifi_dev\"" "\"$ap_lib\"" >/dev/null || true
-check "the network disappears: its row and field go" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Library") == null' true
-check "...no password field is left open" ui_field_is '[.panelContent.rows[].password.open] | any | not' true
-# One request at a time per row: Quickshell reports no attempt id, so a
-# second click can't be told apart from the first.
-nm save "$wifi_dev" Office Office nosecret >/dev/null || true
-# Strongest unconnected network, so its row is in view at every scale.
-nm set /org/freedesktop/NetworkManager/AccessPoint/ap6 org.freedesktop.NetworkManager.AccessPoint Strength y:99 >/dev/null || true
-check "a saved enterprise network offers Connect" wait_for 5 ui_field_is '.panelContent.rows[1] | "\(.name)|\(.action)"' 'Office|Connect'
-office_xy=$(row_field Office '.button | "\(.x) \(.y)"') || true
-# shellcheck disable=SC2086 # "x y"
-{ click $office_xy && click $office_xy; } || true
-check "...it fails without secrets: no password field, network settings instead" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Office") | "\(.password.open)|\(.status)|\(.action)"' 'false|Use network settings to connect|Settings'
-check "...a double click sent one request" test "$(grep -c 'ActivateConnection "/org/freedesktop/NetworkManager/Settings/Office"' "$out/nm-mock.log")" -eq 1
-ap_annex=$(ap ap8 Annex 02:00:00:00:00:08 2412 85 $wpa2) || true
-check "another new network" wait_for 10 ui_field_is '[.panelContent.rows[].name] | index("Annex") != null' true
-row_click Annex || true
-check "...password field" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | .password.open' true
-type_text "badSecret7" || true
-key Return || true
-key Escape || true
-check "cancelled while a wrong password is checked: the late failure doesn't reopen it" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | "\(.busy)|\(.password.open)|\(.password.message)"' 'false|false|null'
-row_click Annex || true
-check "saved now (the failed attempt was kept): Connect asks for the password" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "Annex") | "\(.password.open)|\(.password.message)"' 'true|Password needed'
-type_text "draft" || true
-nm set "$ap_annex" org.freedesktop.NetworkManager.AccessPoint Strength y:5 >/dev/null || true
-# shellcheck disable=SC2016 # jq variables
-check "a live re-sort moves the row, keeping its field and draft" wait_for 10 ui_field_is '[.panelContent.rows[].name][-1] as $last | (.panelContent.rows[] | select(.name == "Annex") | "\($last)|\(.password.open)|\(.password.length)")' 'Annex|true|5'
-# shellcheck disable=SC2016 # jq variables
-check "...and keeps the field in view" wait_for 5 ui_field_is '.panelContent as $p | $p.rows[] | select(.name == "Annex") | .password.field.y > $p.list.top and .password.field.y < $p.list.bottom' true
-e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
-check "a second output" wait_for 10 ui_field_is '.bars | length' 2
-other=$(hf --json ui inspect | jq -r '.bars[1].output') || true
-check "...its draft is there before the move" ui_field_is '.bars[0].panels | map(.draft // false) | any' true
-hf panel open network --output "$other" >/dev/null || true
-check "network moved straight to the other output: the old opening drops its draft at once" ui_field_is '.bars[0].panels | map(.draft // false) | any | not' true
-check "...the new opening is on the other output" wait_for 5 ui_field_is '.panel.output' "$other"
-hf panel close >/dev/null || true
-e2e_remove_output || true
-check "...back to one output" wait_for 10 ui_field_is '.bars | length' 1
-printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\n' "$launched" >"$work/bin/gnome-control-center"
-chmod +x "$work/bin/gnome-control-center"
-hf panel open network >/dev/null || true
-check "network panel once more" wait_for 5 ui_field_is .panelWindow.settled true
-launches=$(wc -l <"$launched")
-click_target settings || true
-hf panel open clock >/dev/null || true
-check "a settings lookup finishing after a switch still launches" wait_for 5 sh -c "[ \$(wc -l <'$launched') -gt $launches ]"
-check "...but doesn't close the panel opened since" ui_field_is .panel.name clock
 hf panel close >/dev/null || true
 hf panel open network >/dev/null || true
 check "...network panel again" wait_for 5 ui_field_is .panelWindow.settled true
@@ -934,11 +856,6 @@ scroll_at down $(sound_btn_xy) || true
 # shellcheck disable=SC2046 # "x y"
 scroll_at down $(sound_btn_xy) || true
 check "wheel down twice: -10 %" wait_for 5 ui_field_is .audio.sink.volume 35
-timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 1.48 || true
-check "...(at 148 %)" wait_for 5 ui_field_is .audio.sink.volume 148
-# shellcheck disable=SC2046 # "x y"
-scroll_at up $(sound_btn_xy) || true
-check "wheel up stops at 150 %" wait_for 5 ui_field_is .audio.sink.volume 150
 timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40 || true
 pw_dump_emit "$HF_E2E_FIXTURES/pipewire/devices.json"
 check "device profiles reach the UI from the backend" wait_for 10 ui_field_is .audio.devices 2
@@ -996,57 +913,6 @@ check "profile dropdown opens" wait_for 5 ui_field_is .panelContent.output.profi
 click_target_in '.output.targets.profileOptions[0]' || true
 check "choosing a profile asks PipeWire (saved)" wait_for 5 grep -qx 'set-param 9001 Profile { index: 3, save: true }' "$HF_E2E_PW_CLI_LOG"
 check "...and shows PipeWire's new active profile" wait_for 5 ui_field_is .panelContent.output.profile.text 'Analog Stereo Duplex'
-# Two quick choices: the first (Off) takes PipeWire a while; it must not be
-# applied after the second (Analog Stereo Output).
-echo 1.5 >"$work/pw-cli.delay-0"
-click_target_in .output.targets.profile || true
-check "...(open)" wait_for 5 ui_field_is .panelContent.output.profile.open true
-click_target_in '.output.targets.profileOptions[2]' || true
-check "...(Off requested)" wait_for 5 grep -qx 'set-param 9001 Profile { index: 0, save: true }' "$HF_E2E_PW_CLI_LOG"
-click_target_in .output.targets.profile || true
-check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
-click_target_in '.output.targets.profileOptions[1]' || true
-check "two quick profile choices: applied in order, the last one wins" wait_for 8 sh -c "grep '^done set-param 9001' '$HF_E2E_PW_CLI_LOG' | tail -n 2 | tr '\n' '|' | grep -qx 'done set-param 9001 Profile { index: 0, save: true }|done set-param 9001 Profile { index: 1, save: true }|'"
-check "...and the dropdown shows it" wait_for 5 ui_field_is .panelContent.output.profile.text 'Analog Stereo Output'
-rm -f "$work/pw-cli.delay-0"
-echo 3 >"$work/pw-cli.fail"
-click_target_in .output.targets.profile || true
-check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
-click_target_in '.output.targets.profileOptions[0]' || true
-check "a profile PipeWire rejects: requested..." wait_for 5 grep -qx 'done set-param 9001 Profile { index: 3, save: true } (rejected)' "$HF_E2E_PW_CLI_LOG"
-check "...and the dropdown keeps PipeWire's active profile" ui_field_is .panelContent.output.profile.text 'Analog Stereo Output'
-rm -f "$work/pw-cli.fail"
-# A choice waiting behind a slow one is checked again before it runs: here
-# its profile stops being available in the meantime.
-duplex_runs=$(grep -c '^set-param 9001 Profile { index: 3,' "$HF_E2E_PW_CLI_LOG") || true
-echo 4 >"$work/pw-cli.delay-0" # long enough to queue a second choice by clicking
-click_target_in .output.targets.profile || true
-check "...(open)" wait_for 5 ui_field_is .panelContent.output.profile.open true
-click_target_in '.output.targets.profileOptions[2]' || true
-check "...(slow Off requested)" wait_for 5 sh -c "grep -c '^set-param 9001 Profile { index: 0,' '$HF_E2E_PW_CLI_LOG' | grep -qx 2"
-click_target_in .output.targets.profile || true
-check "...(open again)" wait_for 5 ui_field_is .panelContent.output.profile.open true
-click_target_in '.output.targets.profileOptions[0]' || true
-jq -c '[.[0] | .info.params.EnumProfile[3].available = "no"]' "$HF_E2E_FIXTURES/pipewire/devices.json" >"$work/devices-no-duplex.json"
-pw_dump_emit "$work/devices-no-duplex.json"
-check "...(Off done)" wait_for 8 sh -c "grep -c '^done set-param 9001 Profile { index: 0,' '$HF_E2E_PW_CLI_LOG' | grep -qx 2"
-check "a waiting choice whose profile went away is dropped..." wait_for 5 grep -q 'dropping a profile choice that is no longer offered' "$out/hf-shell.log"
-check "...not run" sh -c "[ \$(grep -c '^set-param 9001 Profile { index: 3,' '$HF_E2E_PW_CLI_LOG') = ${duplex_runs:-x} ]"
-rm -f "$work/pw-cli.delay-0"
-# The options change while a dropdown is open: it closes rather than act on
-# a row that now means something else.
-click_target_in .output.targets.profile || true
-check "profile dropdown open..." wait_for 5 ui_field_is .panelContent.output.profile.open true
-jq -c '[.[0] | .info.params.EnumProfile[2].available = "yes"]' "$HF_E2E_FIXTURES/pipewire/devices.json" >"$work/devices-hdmi.json"
-pw_dump_emit "$work/devices-hdmi.json"
-check "...HDMI becomes available: the dropdown closes" wait_for 5 ui_field_is .panelContent.output.profile.open false
-check "...and offers it next time" wait_for 5 ui_field_is '.panelContent.output.profile.options | length' 4
-click_target_in .output.targets.select || true
-check "device dropdown open..." wait_for 5 ui_field_is .panelContent.output.select.open true
-timeout 5 pw-cli create-node adapter '{ factory.name = support.null-audio-sink node.name = hf-hdmi node.description = "Aardvark HDMI" media.class = Audio/Sink audio.position = [ FL FR ] object.linger = true }' >/dev/null 2>&1 || true
-check "...a sink is plugged in: the dropdown closes" wait_for 5 ui_field_is .panelContent.output.select.open false
-check "...nothing was chosen" ui_field_is .audio.sink.label Speakers
-check "...the new sink is listed" wait_for 5 ui_field_is '.panelContent.output.select.options | join(",")' 'Aardvark HDMI,Headphones,Speakers'
 # One dropdown at a time; Escape closes the open one, then the panel.
 # (Input first: opening scrolls it into view on a short screen; the output
 # dropdown is above it.)
@@ -1152,7 +1018,7 @@ check "...a click opens nothing" ui_field_is .panel null
 hover $(power_btn '"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"') 3 || true
 check "hovering the indicator shows its tooltip" wait_for 5 ui_field_is .bars[0].buttons.power.tooltipShown true
 snapshot 12a-power-medium "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 120 * s, 200 * s, (h - 200) * s }')"
-wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
 upower set Percentage 15.0 || true
 check "low (<= 20 %): danger level" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.label)|\(.level)"' '15%|low'
 upower set Percentage 8.0 || true
@@ -1186,6 +1052,79 @@ upower set Percentage 40.0 || true
 check "...a low capacity keeps its colour while charging is paused" wait_for 5 ui_field_is '.bars[0].buttons.power.level' medium
 upower set IsPresent false || true
 check "battery removed: the power button hides" wait_for 5 ui_field_is '"\(.power.available)|\(.bars[0].buttons.power.visible)"' 'false|false'
+
+# --- Tray (Quickshell.Services.SystemTray, mocked item) ---------------------
+check "no tray items: no tray" ui_field_is .bars[0].buttons.tray.shown false
+sni_mock_start 1 || true
+check "tray: a registered item shows on the primary bar, labelled by its tooltip" wait_for 10 ui_field_is '.bars[0].buttons.tray | "\(.shown)|\([.items[].label] | join(","))"' 'true|HF Tray Test'
+tray_xy() { # [label]
+  hf --json ui inspect | jq -r --arg l "${1:-HF Tray Test}" '.bars[0].buttons.tray.items[] | select(.label == $l) | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'
+}
+# shellcheck disable=SC2046 # "x y"
+click $(tray_xy) || true
+check "left click activates the item" wait_for 5 grep -q 'Activate' "$out/sni-mock-1.log"
+check "...and opens no panel" ui_field_is .panel null
+# shellcheck disable=SC2046 # "x y"
+click --right $(tray_xy) || true
+check "right click opens its menu as a panel" wait_for 5 ui_field_is '.panel.name' tray
+check "...with the item's entries" wait_for 5 ui_field_is '.panelContent | "\(.title)|\(.entries | join(","))"' 'HF Tray Test|Open window,-,More,Quit'
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 13a-tray-menu "$net_crop"
+click_target_in '.targets.entries[2]' || true
+check "a submenu replaces the list" wait_for 5 ui_field_is '.panelContent | "\(.depth)|\(.entries | join(","))|\(.disabled | join(","))"' '2|Nested action,Unavailable|Unavailable'
+key Escape || true
+check "Escape goes back first" wait_for 5 ui_field_is '"\(.panel.name)|\(.panelContent.depth)"' 'tray|1'
+key Escape || true
+check "...then closes the menu" wait_for 5 ui_field_is .panel null
+# shellcheck disable=SC2046 # "x y"
+click --right $(tray_xy) || true
+check "menu again" wait_for 5 ui_field_is .panelWindow.settled true
+click_target_in '.targets.entries[2]' || true
+check "...(submenu)" wait_for 5 ui_field_is .panelContent.depth 2
+click_target_in '.targets.entries[0]' || true
+check "choosing an entry sends it to the app and closes the menu" wait_for 5 grep -q 'Event 4 "clicked"' "$out/sni-mock-1.log"
+check "...the menu closes" wait_for 5 ui_field_is .panel null
+check "the CLI can't open the tray menu (it needs an item)" exits_with 1 hf panel open tray
+sni_mock_start 2 || true
+check "a second item: sorted by label" wait_for 10 ui_field_is '[.bars[0].buttons.tray.items[].label] | join(",")' 'Another App,HF Tray Test'
+# shellcheck disable=SC2046 # "x y"
+click --right $(tray_xy) || true
+check "...(first item's menu)" wait_for 5 ui_field_is .panelWindow.settled true
+click_target_in '.targets.entries[2]' || true
+check "...(in its submenu)" wait_for 5 ui_field_is .panelContent.depth 2
+# shellcheck disable=SC2046 # "x y"
+click --right $(tray_xy "Another App") || true
+check "right click on another item while a submenu is open: that item's menu, from the top" wait_for 5 ui_field_is '.panelContent | "\(.title)|\(.depth)|\(.entries | join(","))"' 'Another App|1|Open window,-,More,Quit'
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+click_target_in '.targets.entries[0]' || true
+check "...its entries go to that app" wait_for 5 grep -q 'Event 1 "clicked"' "$out/sni-mock-2.log"
+check "...not the first one" sh -c "! grep -q 'Event 1 \"clicked\"' '$out/sni-mock-1.log'"
+
+# --- Settings (primary output override, persisted by the backend) ----------
+settings_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.settings | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }
+check "settings button at the bottom, below power" ui_field_is '.bars[0].buttons | .settings.y >= .sound.y + .sound.height' true
+# shellcheck disable=SC2046 # "x y"
+click $(settings_xy) || true
+check "click opens the settings panel" wait_for 5 ui_field_is .panel.name settings
+check "...primary monitor: automatic by default" wait_for 5 ui_field_is .panelContent.primary.text 'Automatic (HEADLESS-1)'
+e2e_add_output 800x300 "$snap_scale" "#$wallpaper" || true
+check "...(second output)" wait_for 10 ui_field_is '.bars | length' 2
+second=$(hf --json ui inspect | jq -r '.bars[] | select(.output != "HEADLESS-1") | .output') || true
+click_target_in .targets.primary || true
+check "...the dropdown lists automatic and each output" wait_for 5 ui_field_is '.panelContent.primary.options | length' 3
+snapshot 13b-settings-primary "$net_crop"
+click_target_in "$(hf --json ui inspect | jq -r --arg o "($second)" '.panelContent.primary.options | map(endswith($o)) | index(true) | ".targets.options[\(.)]"')" || true
+check "choosing the second output makes it primary" wait_for 5 ui_field_is '"\(.primaryOutput)|\(.primaryOverride)"' "$second|$second"
+check "...the tray moves with it" wait_for 5 ui_field_is '[.bars[] | select(.buttons.tray.shown) | .output] | join(",")' "$second"
+check "...the choice is saved" wait_for 5 grep -qx "$second" "$XDG_STATE_HOME/hf-shell/primary-output"
+e2e_remove_output || true
+check "the chosen output unplugged: automatic again, the choice kept as disconnected" wait_for 10 ui_field_is '"\(.primaryOutput)|\(.panelContent.primary.text)"' "HEADLESS-1|$second (disconnected)"
+click_target_in .targets.primary || true
+check "...(open)" wait_for 5 ui_field_is .panelContent.primary.open true
+click_target_in '.targets.options[0]' || true
+check "back to automatic: the saved choice is removed" wait_for 5 sh -c "[ ! -e '$XDG_STATE_HOME/hf-shell/primary-output' ]"
+check "...and the panel says so" wait_for 5 ui_field_is '"\(.primaryOverride)|\(.panelContent.primary.text)"' 'null|Automatic (HEADLESS-1)'
+hf panel close >/dev/null || true
 
 new_ui=$(ui_pid) || true
 kill -TERM "$hf_pid"

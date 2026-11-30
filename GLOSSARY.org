@@ -13,6 +13,11 @@ live in AGENTS.md and the code.
   optional tooltip. Usually opens a panel; the active one is highlighted.
 - Indicator :: A bar button that only shows something (icon, label,
   tooltip) and has no click action, e.g. the battery.
+- Tray :: The apps' status icons (StatusNotifierItem) on the primary
+  output's bar. A tray item's menu opens as the tray panel.
+- Primary output :: The screen that gets the tray, notification popups and
+  the OSD: the settings panel's choice while connected, else the first
+  connected entry of =[outputs] primary=, else the first screen.
 - Panel :: What opens from a bar button: one surface with the bar that grows
   out of its button. Its shape follows from where it ends up (it joins the
   screen edge when it reaches it). One panel is open at a time; Escape or an

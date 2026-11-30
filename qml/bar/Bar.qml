@@ -109,7 +109,7 @@ PanelWindow {
     // left out, so it never covers a workspace pill and the apps/workspaces
     // keep their layout.
     readonly property real bottomGroupHeight: bottomGroup.implicitHeight
-    readonly property bool bottomGroupShown: bar.height - workspaceApps.y - 4 - workspaces.height - 4 - bottomGroupHeight - 4 >= Theme.buttonHeight
+    readonly property bool bottomGroupShown: bar.height - workspaceApps.y - 4 - workspaces.height - 4 - bottomGroupHeight - 4 - (tray.visible ? 24 + tray.height : 0) >= Theme.buttonHeight
     readonly property real bottomGroupTop: bottomGroupShown ? bar.height - 4 - bottomGroupHeight : bar.height
 
     Rectangle {
@@ -133,7 +133,19 @@ PanelWindow {
 
             anchors.horizontalCenter: parent.horizontalCenter
             y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
-            maxHeight: bar.height - y - 4 - workspaces.height - (bar.bottomGroupShown ? 4 + bar.bottomGroupHeight : 0)
+            maxHeight: bar.height - y - 4 - workspaces.height - (bar.bottomGroupShown ? 4 + bar.bottomGroupHeight : 0) - (tray.visible ? 24 + tray.height : 0)
+            output: bar.modelData?.name ?? ""
+        }
+
+        // Primary output only (AGS: 1.5rem below the apps).
+        Tray {
+            id: tray
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: workspaceApps.y + workspaceApps.height + 24
+            // Leaves room for one row of apps, the workspaces and the
+            // bottom group; scrolls beyond that.
+            maxHeight: bar.height - workspaceApps.y - Theme.buttonHeight - 24 - 4 - workspaces.height - 4 - bar.bottomGroupHeight - 4
             output: bar.modelData?.name ?? ""
         }
 
@@ -143,7 +155,7 @@ PanelWindow {
             id: workspaces
 
             anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.max(workspaceApps.y + workspaceApps.height + 4, Math.min((bar.height - height) / 2, bar.bottomGroupTop - 4 - height))
+            y: Math.max((tray.visible ? tray.y + tray.height : workspaceApps.y + workspaceApps.height) + 4, Math.min((bar.height - height) / 2, bar.bottomGroupTop - 4 - height))
             output: bar.modelData?.name ?? ""
         }
 
@@ -177,6 +189,12 @@ PanelWindow {
             PowerButton {
                 id: powerButton
             }
+
+            SettingsButton {
+                id: settingsButton
+
+                output: bar.modelData?.name ?? ""
+            }
         }
     }
 
@@ -191,7 +209,9 @@ PanelWindow {
                 network: networkButton.inspect(),
                 bluetooth: bluetoothButton.inspect(),
                 sound: soundButton.inspect(),
-                power: powerButton.inspect()
+                power: powerButton.inspect(),
+                settings: settingsButton.inspect(),
+                tray: tray.inspect()
             }),
         layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
         keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus)
@@ -211,7 +231,9 @@ PanelWindow {
                 clock: clockButton,
                 network: networkButton,
                 bluetooth: bluetoothButton,
-                sound: soundButton
+                sound: soundButton,
+                settings: settingsButton,
+                tray: tray.buttonFor(TrayMenu.item)
             })
     }
 }

@@ -45,11 +45,16 @@ pub mod method {
     /// "index": profile index }`; ignored unless it is an available,
     /// inactive profile of a known device.
     pub const AUDIO_SET_PROFILE: &str = "audio.set_profile";
+    /// `{ "name": connector|null }`: override the primary output (settings
+    /// panel), or go back to automatic; persisted by the backend.
+    pub const OUTPUTS_SET_PRIMARY: &str = "outputs.set_primary";
 
     // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
     pub const STATE_THEME: &str = "state.theme";
     pub const STATE_OUTPUTS: &str = "state.outputs";
-    /// `{ "name": string|null }`: the resolved primary output.
+    /// `{ "name", "automatic", "override" }` (each string|null): the
+    /// resolved primary output, what it is without the override, and the
+    /// override (kept while disconnected).
     pub const STATE_PRIMARY_OUTPUT: &str = "state.primary_output";
     /// `{ "connected": bool, "workspaces": [{ "id", "idx", "name", "output",
     /// "active", "urgent", "empty" }] }`, sorted by (output, idx).

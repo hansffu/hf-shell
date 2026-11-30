@@ -180,7 +180,7 @@ Use the lowest layer that can express the behaviour:
   Prefer `ui inspect` for state and pixels only for what QML can't report
   (colour actually on screen, blending).
 - Input: headless sway has no input devices. `key Escape` (wtype) and
-  `click [--output OUT] X Y` (logical coordinates; wayvnc + `vnc-click.py`,
+  `click [--right] [--output OUT] X Y` (logical coordinates; wayvnc + `vnc-click.py`,
   because one-shot virtual pointers like wlrctl's vanish before clients bind
   them). Get click positions from `ui inspect` (`panelContent.targets`), not
   hard-coded layout guesses.
@@ -197,7 +197,10 @@ Use the lowest layer that can express the behaviour:
   NetworkManager: devices, access points, saved/active connections;
   `tests/e2e/bt-mock.py` for BlueZ: adapters, devices, battery;
   `tests/e2e/upower-mock.py` for UPower: the display device; fill
-  template gaps there). Quickshell picks some backends once per UI start
+  template gaps there). A private session bus too (`e2e_start_session_bus`)
+  for the tray: `sni_mock_start` serves a StatusNotifierItem with a dbusmenu
+  (`tests/e2e/sni-mock.py`) and registers it; register after the last UI
+  restart (each UI start brings a new, empty watcher). Quickshell picks some backends once per UI start
   (Networking): start the mock before a UI (re)start. Keep secrets out of
   logs (the NM mock log redacts PSKs).
 - Audio: `pipewire_start` runs a private PipeWire + WirePlumber
@@ -210,10 +213,17 @@ Use the lowest layer that can express the behaviour:
   (`swaymsg`); snapshots capture HEADLESS-1 (`snap_output=HEADLESS-2 snapshot …`
   for the other one, with an explicit crop).
 - Use `wait_for`, never bare `sleep`. One shell session per run; keep the
-  whole run under ~30 s.
+  whole run (build included) under ~60 s. `HF_E2E_TIMING=FILE` logs each
+  check's end time and duration to find slow steps.
+- Don't overtest: e2e covers what the user sees and the main paths of each
+  feature (one check per behaviour, not every edge case or race). Edge cases
+  and ordering rules belong in Rust unit tests or are left out. A widget built
+  from existing blocks doesn't re-test the blocks.
 - Definition of done: `cargo test`, `cargo clippy --all-targets`,
   `cargo fmt`, `shellcheck -x tests/e2e/*.sh`, `tests/e2e/headless.sh` all green; for UI changes the affected scenario
-  snapshots inspected at scale 1 and 2 (below); `TODO.org` updated.
+  snapshots inspected (below); `TODO.org` updated. Run `--scale 2` only
+  for a brand-new primitive (a new widget or panel mechanism), not for
+  panels and buttons composed of existing ones.
 
 ### Scenarios and visual inspection
 
@@ -253,7 +263,7 @@ Workflow for a change that affects what is drawn:
    what you see versus the intent: alignment, clipping, spacing, contrast,
    translucency over the wallpaper, state colours. Measure exact colours when
    they matter: `magick .shots/e2e/NN-x.png -format '%[hex:p{X,Y}]' info:`.
-5. **HiDPI**: `tests/e2e/headless.sh --scale 2` (snapshots in `.shots/e2e-scale2/`); try
+5. **HiDPI** (new primitives only): `tests/e2e/headless.sh --scale 2` (snapshots in `.shots/e2e-scale2/`); try
    `1.5` for fractional scaling when layout changes.
 6. **Report what you saw.** Anything wrong becomes a failing check before it
    is fixed (that is how the opaque-surface and stale-frame bugs were caught).

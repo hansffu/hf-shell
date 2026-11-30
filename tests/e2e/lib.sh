@@ -16,6 +16,7 @@ HF_E2E_FAKE_NIRI=$e2e_dir/fake-niri.py
 HF_E2E_NM_MOCK=$e2e_dir/nm-mock.py
 HF_E2E_BT_MOCK=$e2e_dir/bt-mock.py
 HF_E2E_UPOWER_MOCK=$e2e_dir/upower-mock.py
+HF_E2E_SNI_MOCK=$e2e_dir/sni-mock.py
 bin=""
 qml=""
 keep=0
@@ -90,7 +91,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $pipewire_pids $system_bus_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $sni_pids $pipewire_pids $system_bus_pid $session_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -173,7 +174,7 @@ snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
     crop=$(awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }')
   fi
   # A state change reaches the screen one or more frames later (and
-  # animations take longer): wait until the output is unchanged for 200 ms.
+  # animations take longer): wait until the output is unchanged for 100 ms.
   local prev="" cur end=$((SECONDS + 5))
   while :; do
     cur=$(grim -o "$output" - | md5sum)
@@ -183,7 +184,7 @@ snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
       break
     fi
     prev=$cur
-    sleep 0.2
+    sleep 0.1
   done
   grim -o "$output" "$snap_dir/$name.png"
   magick "$snap_dir/$name.png" -crop "$crop" +repage -filter point \
@@ -251,14 +252,18 @@ vnc_socket() { # output
 
 # Left-click at logical coordinates on an output (default HEADLESS-1), through
 # a per-output wayvnc instance (see vnc-click.py for why).
-click() { # [--output NAME] x y
-  local output=HEADLESS-1 sock
+click() { # [--right] [--output NAME] x y
+  local output=HEADLESS-1 sock button=()
+  if [ "$1" = --right ]; then
+    button=(--right)
+    shift
+  fi
   if [ "$1" = --output ]; then
     output=$2
     shift 2
   fi
   sock=$(vnc_socket "$output") || return 1
-  python3 "$HF_E2E_VNC_CLICK" "$sock" \
+  python3 "$HF_E2E_VNC_CLICK" "${button[@]}" "$sock" \
     "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
     "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
 }
@@ -319,6 +324,25 @@ e2e_start_system_bus() {
   export DBUS_SYSTEM_BUS_ADDRESS=unix:path=$sock
   wait_for 5 test -S "$sock"
 }
+# A private session bus too (the tray: Quickshell's StatusNotifierWatcher).
+session_bus_pid=""
+e2e_start_session_bus() {
+  local sock=$work/session_bus
+  dbus-daemon --config-file="$HF_E2E_FIXTURES/private-bus.conf" --nofork --address="unix:path=$sock" >>"$out/session-bus.log" 2>&1 &
+  session_bus_pid=$!
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=$sock
+  wait_for 5 test -S "$sock"
+}
+# A tray item (sni-mock.py) registered with the UI's watcher: register it
+# after the last UI (re)start, which starts a new, empty watcher.
+# Item N logs its calls to $out/sni-mock-N.log.
+sni_pids=""
+sni_mock_start() { # N
+  python3 -m dbusmock --session "org.kde.StatusNotifierItem-hf-$1" /StatusNotifierItem org.kde.StatusNotifierItem >>"$out/sni-mock-$1.log" 2>&1 &
+  sni_pids="$sni_pids $!"
+  wait_for 5 sni "$1" ping && sni "$1" setup && wait_for 5 sni "$1" register
+}
+sni() { python3 "$HF_E2E_SNI_MOCK" "$@" 2>/dev/null; }
 nm_pid=""
 nm_mock_start() {
   # The call log redacts quoted "psk" values, which keeps the dummy test
@@ -358,11 +382,9 @@ pipewire_start() {
 }
 # The real pw-dump/pw-cli would show this daemon's (device-less) graph;
 # the fakes (the backend's HF_SHELL_PW_DUMP/_CLI overrides) report
-# fixtures/pipewire/devices.json and log profile changes. The fake pw-cli
-# waits $(cat $work/pw-cli.delay-N) seconds for index N and fails for an
-# index listed in $work/pw-cli.fail.
+# fixtures/pipewire/devices.json and log profile changes.
 pw_fakes_install() {
-  export HF_E2E_PW_STREAM=$work/pw-dump.stream HF_E2E_PW_CLI_LOG=$out/pw-cli.log HF_E2E_PW_CLI_DIR=$work
+  export HF_E2E_PW_STREAM=$work/pw-dump.stream HF_E2E_PW_CLI_LOG=$out/pw-cli.log
   export HF_SHELL_PW_DUMP=$e2e_dir/fake-pw-dump.sh HF_SHELL_PW_CLI=$e2e_dir/fake-pw-cli.sh
   : >"$HF_E2E_PW_STREAM"
   : >"$HF_E2E_PW_CLI_LOG"

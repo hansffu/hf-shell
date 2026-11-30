@@ -6,7 +6,7 @@ state and custom integrations, and doubles as a CLI for keybindings.
 
 > **Migration in progress.** This branch replaces the AGS/Astal implementation
 > (still on `main` and tagged `ags-final`). It currently ships the bar with a
-> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet), bluetooth and sound panels, battery indicator; see [TODO.org](TODO.org) for the backlog.
+> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet), bluetooth and sound panels, battery indicator, system tray, settings panel (primary monitor); see [TODO.org](TODO.org) for the backlog.
 
 ## Install
 
@@ -38,7 +38,7 @@ Every other subcommand talks to the running shell:
 | --- | --- |
 | `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, config path |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
-| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `bluetooth`, `network`, `sound`); one panel is open at a time |
+| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `bluetooth`, `network`, `sound`, `settings`); one panel is open at a time |
 | `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
@@ -153,7 +153,9 @@ primary = ["DP-1", "HDMI-A-1"]
 
 Find connector names with `niri msg outputs`. If none of the listed outputs is connected (or the list is empty), the first output is used. Changes to the file apply without restarting the shell.
 
-`hf-shell status` shows the resolved primary output. Panels opened from the CLI without `--output` use it; notification popups, the OSD and the tray will once they are migrated.
+The settings panel (gear button) can pick the primary monitor instead; that choice wins while the output is connected and is kept in `$XDG_STATE_HOME/hf-shell/primary-output` ("Automatic" removes it and goes back to the list above).
+
+`hf-shell status` shows the resolved primary output. Panels opened from the CLI without `--output` use it, and so does the tray; notification popups and the OSD will once they are migrated.
 
 ## Environment
 

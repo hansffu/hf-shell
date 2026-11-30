@@ -24,6 +24,9 @@ Rectangle {
     default property alias content: holder.data
 
     signal clicked
+    // Right click (e.g. a tray item's menu); only when `secondaryClickable`.
+    signal secondaryClicked
+    property bool secondaryClickable: false
     signal scrolled(int steps)
 
     // Bar-relative rect (screen coordinates: the bar starts at the screen's
@@ -71,8 +74,11 @@ Rectangle {
         anchors.fill: parent
         hoverEnabled: true
         cursorShape: button.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
-        onClicked: {
-            if (button.clickable)
+        acceptedButtons: button.secondaryClickable ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton)
+                button.secondaryClicked();
+            else if (button.clickable)
                 button.clicked();
         }
         onWheel: wheel => {
