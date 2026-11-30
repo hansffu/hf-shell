@@ -64,6 +64,7 @@ Singleton {
             primaryOutput: root.primaryOutput || null,
             screens: Quickshell.screens.map(screen => screen.name),
             network: NetworkStatus.inspect(),
+            bluetooth: BluetoothStatus.inspect(),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {

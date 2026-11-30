@@ -166,16 +166,14 @@ User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown
 - [ ] Manual check on real NetworkManager (user): list and signal, connect known/open, wrong then right password, disconnect, rfkill/hardware switch, settings app; mock signal ordering may differ from real NM
 - [ ] VPN list and "N VPN" bar label (AGS had them): dropped with Quickshell-only; revisit if wanted (needs NM VPN connections, e.g. a small Rust service)
 ** WIP Bluetooth (Quickshell.Bluetooth)                              :preserve:
-- [X] =services/BluetoothStatus= (default adapter, paired devices, connected count — reactive per device); bar button with active/disabled icon, count label when powered and > 0, AGS tooltips; panel header subtitle (Known devices / Adapter powered off / Adapter unavailable)
-- [X] Devices section placeholder: "Bluetooth is not available" / "Bluetooth is powered off" / "No paired devices" (only when the adapter has none) / "Device list not implemented yet (N paired)". E2E covers only the unavailable state (no system bus in the session)
-- [ ] BlueZ fixture for e2e (python-dbusmock bluez5 template on a private system bus): powered/off, count label, tooltip variants, adapter add/remove :infra:
-- [ ] Bar: active/disabled icon + connected-count label; tooltip variants (N connected / disabled / unavailable)
-- [ ] Panel subtitle: Known devices / Adapter powered off / Adapter unavailable
-- [ ] Toolbar: count, power switch (disabled without adapter), manager launcher (blueman-manager, overskride, blueberry, gnome-control-center bluetooth, systemsettings kcm_bluetooth)
-- [ ] Paired devices only, sorted alias → name → address; hidden list when powered off; empty states
-- [ ] Row: Connecting/Disconnected/Connected/"Connected, NN% battery"; connect/disconnect (disabled while connecting); log errors
-- [ ] Headset profile dropdown for connected devices: PipeWire device matched by =api.bluez5.address=; profiles matching a2dp|handsfree|headset|hfp|hsp, labelled Music:/Handsfree:, unavailable marked; no-op on unavailable/current; disabled "No audio profile" without match
-- [ ] Adapter add/remove refresh (AGS needed idle refresh because of signal ordering)
+- [X] =services/BluetoothStatus= (default adapter, paired devices by alias → name → address, connected count — reactive per device); bar button with active/disabled icon, count label when powered and > 0, AGS tooltips
+- [X] Panel: subtitle (Known devices / Adapter powered off / Adapter unavailable); toolbar count, Power switch (disabled without adapter), manager launcher (first installed of blueman-manager, overskride, blueberry, gnome-control-center bluetooth, systemsettings kcm_bluetooth; =AppLauncher=)
+- [X] Devices: paired only, hidden when powered off; empty states (not available / powered off / no paired devices); row status Connecting…/Disconnecting…/Disconnected/Connected/"Connected, NN% battery"; Connect/Disconnect, one request at a time per row via the device state (Quickshell sets Connecting/Disconnecting synchronously and restores it on a D-Bus error); unnamed devices show their address; rfkill block: switch disabled, "Adapter blocked"/"Bluetooth is blocked (rfkill)", tooltip; connected count 0 while off or blocked
+- [X] E2E: python-dbusmock bluez5 template on the private bus (=tests/e2e/bt-mock.py=: adapters, devices, pair/connect, Battery1; syncs the template's Python attributes), started before the UI restart like the NM mock
+- [ ] Headset profile dropdown for connected devices (PipeWire device matched by =api.bluez5.address=; a2dp/handsfree/headset/hfp/hsp as Music:/Handsfree:, unavailable marked; disabled "No audio profile"): waits for the audio slice (PipeWire device profiles; maybe a backend piece) and a Select control
+- [ ] Connect/disconnect errors: QML gets no error detail; Quickshell 0.3 logs the D-Bus error and restores the state (AGS logged them too). A request BlueZ never answers leaves the row in Connecting… until BlueZ changes state
+- [ ] Adapter add/remove at runtime and BlueZ restart: not covered in e2e
+- [ ] Manual check on real BlueZ (user): list, connect/disconnect, battery, power, manager app
 ** TODO System tray (Quickshell.Services.SystemTray)                 :preserve:
 Depends: M1 primary output, panel framework
 - [ ] Only on the primary output's bar; hidden when empty; 1.5rem top margin

@@ -591,7 +591,7 @@ check "click on bluetooth opens its panel" wait_for 5 ui_field_is .panel.name bl
 check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
 check "bluetooth panel sits at the bottom screen edge" ui_field_is .panelWindow.edge bottom
 check "...subtitle says the adapter is unavailable" ui_field_is .panelContent.subtitle 'Adapter unavailable'
-check "...and so does the device list (no fake empty list)" ui_field_is .panelContent.devices 'Bluetooth is not available'
+check "...and so does the device list" ui_field_is '"\(.panelContent.empty)|\(.panelContent.rows | length)|\(.panelContent.power.enabled)"' 'Bluetooth is not available|0|false'
 cw=$(pw contentWidth) || true
 pt=$(pw contentTop) || true
 lh=$(hf --json ui inspect | jq -r '.bars[0].height') || true
@@ -709,6 +709,19 @@ check "backend reconnects when niri is back" wait_for 10 ui_field_is '.bars[0].w
 # NetworkManager appears (mocked). Quickshell picks its network backend once
 # per UI start, so the restarted UI below is the first to see it.
 nm_mock_start || true
+# BlueZ appears too (mocked): an adapter, three paired devices (two
+# connected, one with a battery) and an unpaired one.
+bt_mock_start || true
+bt adapter hci0 laptop >/dev/null || true
+bt_dev() { bt device hci0 "$1" "$2" | jq -r .; } # address alias
+bt_xm4=$(bt_dev 11:22:33:44:55:01 WH-1000XM4) || true
+bt_keys=$(bt_dev 11:22:33:44:55:02 "MX Keys") || true
+bt_mouse=$(bt_dev 11:22:33:44:55:03 "MX Master 3") || true
+bt_dev 11:22:33:44:55:04 "Unpaired Phone" >/dev/null || true
+for a in 01 02 03; do bt pair hci0 "11:22:33:44:55:$a" || true; done
+bt connect hci0 11:22:33:44:55:01 || true
+bt connect hci0 11:22:33:44:55:02 || true
+bt battery "$bt_xm4" 80 || true
 wifi_dev=$(nm wifi-device wifi0 wlan0 30 | jq -r .) || true
 ap() { nm ap "$wifi_dev" "$@" | jq -r .; } # name ssid bssid MHz strength rsn-flags
 wpa2=392 eap=648 # RSN flags: CCMP + PSK / 802.1X key management
@@ -899,6 +912,53 @@ hf panel open clock >/dev/null || true
 check "switching to another panel stops scanning" wait_for 5 ui_field_is .network.scanning false
 hf panel close >/dev/null || true
 check "...and it closes" wait_for 5 ui_field_is .panel null
+
+# --- Bluetooth (Quickshell.Bluetooth, mocked BlueZ) -------------------------
+check "bluetooth: the adapter is found" wait_for 15 ui_field_is .bluetooth.available true
+check "...bar: active icon, connected count and tooltip" wait_for 10 ui_field_is '.bars[0].buttons.bluetooth | "\(.icon)|\(.label)|\(.tooltip)"' 'bluetooth-active-symbolic|2|Bluetooth: 2 devices connected'
+hf panel open bluetooth >/dev/null || true
+check "bluetooth panel: subtitle and toolbar" wait_for 5 ui_field_is '.panelContent | "\(.subtitle)|\(.count)|\(.power.checked)|\(.power.enabled)"' 'Known devices|2 devices connected|true|true'
+check "...paired devices only, by name" ui_field_is '[.panelContent.rows[].name] | join(",")' 'MX Keys,MX Master 3,WH-1000XM4'
+check "...row status, battery when known" ui_field_is '[.panelContent.rows[].status] | join("|")' 'Connected|Disconnected|Connected, 80% battery'
+check "...row actions" ui_field_is '[.panelContent.rows[].action] | join(",")' 'Disconnect,Connect,Disconnect'
+check "...panel settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 11a-bluetooth-panel "$net_crop"
+bt_row_click() { # name: click its action button
+  local xy
+  xy=$(hf --json ui inspect | jq -r --arg n "$1" '.panelContent.rows[] | select(.name == $n) | .button | "\(.x) \(.y)"') || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
+bt_row_click "MX Keys" || true
+check "Disconnect: MX Keys disconnects" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "MX Keys") | "\(.status)|\(.action)"' 'Disconnected|Connect'
+check "...the bar count follows" wait_for 5 ui_field_is '.bars[0].buttons.bluetooth.label' 1
+bt_row_click "MX Master 3" || true
+check "Connect: MX Master 3 connects" wait_for 5 ui_field_is '.panelContent.rows[] | select(.name == "MX Master 3") | .status' Connected
+click_target power || true
+check "power switch off: the adapter powers off" wait_for 5 ui_field_is '.panelContent | "\(.subtitle)|\(.empty)|\(.rows | length)|\(.power.checked)"' 'Adapter powered off|Bluetooth is powered off|0|false'
+check "...bar: disabled icon, no count, tooltip" wait_for 5 ui_field_is '.bars[0].buttons.bluetooth | "\(.icon)|\(.label)|\(.tooltip)"' 'bluetooth-disabled-symbolic||Bluetooth disabled: No devices connected'
+check "...no connections counted while off (even before BlueZ reports them gone)" ui_field_is .panelContent.count 'No devices connected'
+click_target power || true
+check "...and on again" wait_for 5 ui_field_is '.panelContent | "\(.subtitle)|\(.rows | length)"' 'Known devices|3'
+bt set /org/bluez/hci0 org.bluez.Adapter1 Powered false || true
+bt set /org/bluez/hci0 org.bluez.Adapter1 PowerState '"off-blocked"' || true
+check "blocked by rfkill: said so, and the switch can't turn it on" wait_for 5 ui_field_is '.panelContent | "\(.subtitle)|\(.empty)|\(.power.enabled)"' 'Adapter blocked|Bluetooth is blocked (rfkill)|false'
+check "...bar tooltip too" ui_field_is '.bars[0].buttons.bluetooth | "\(.icon)|\(.tooltip)"' 'bluetooth-disabled-symbolic|Bluetooth blocked (rfkill)'
+bt set /org/bluez/hci0 org.bluez.Adapter1 PowerState '"on"' || true
+bt set /org/bluez/hci0 org.bluez.Adapter1 Powered true || true
+check "...unblocked and on again" wait_for 5 ui_field_is '.panelContent | "\(.subtitle)|\(.power.enabled)"' 'Known devices|true'
+bt_dev 11:22:33:44:55:05 "" >/dev/null || true
+bt pair hci0 11:22:33:44:55:05 || true
+check "a paired device without a name shows its address" wait_for 5 ui_field_is '.panelContent.rows[0].name' '11:22:33:44:55:05'
+printf '#!/bin/sh\necho "overskride $*" >>"%s"\n' "$launched" >"$work/bin/overskride"
+chmod +x "$work/bin/overskride"
+click_target manager || true
+check "manager button: the first installed Bluetooth manager is launched" wait_for 5 sh -c "grep -qx 'overskride ' '$launched'"
+check "...and the panel closes" wait_for 5 ui_field_is .panel null
+for dev in "$bt_xm4" "$bt_keys" "$bt_mouse" /org/bluez/hci0/dev_11_22_33_44_55_05; do bt set "$dev" org.bluez.Device1 Paired false || true; done
+hf panel open bluetooth >/dev/null || true
+check "no paired devices: empty state" wait_for 5 ui_field_is '.panelContent | "\(.empty)|\(.rows | length)"' 'No paired devices|0'
+hf panel close >/dev/null || true
 
 new_ui=$(ui_pid) || true
 kill -TERM "$hf_pid"

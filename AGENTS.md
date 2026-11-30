@@ -187,7 +187,8 @@ Use the lowest layer that can express the behaviour:
 - System D-Bus services: the scenario runs a private system bus
   (`e2e_start_system_bus`, `DBUS_SYSTEM_BUS_ADDRESS`) and python-dbusmock
   templates on it, driven by small helpers (`tests/e2e/nm-mock.py` for
-  NetworkManager: devices, access points, saved/active connections; fill
+  NetworkManager: devices, access points, saved/active connections;
+  `tests/e2e/bt-mock.py` for BlueZ: adapters, devices, battery; fill
   template gaps there). Quickshell picks some backends once per UI start
   (Networking): start the mock before a UI (re)start. Keep secrets out of
   logs (the NM mock log redacts PSKs).
