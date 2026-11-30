@@ -65,6 +65,7 @@ Singleton {
             screens: Quickshell.screens.map(screen => screen.name),
             network: NetworkStatus.inspect(),
             bluetooth: BluetoothStatus.inspect(),
+            power: PowerStatus.inspect(),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {
@@ -113,6 +114,7 @@ Singleton {
                 bg: String(Theme.bg),
                 primary: String(Theme.primary),
                 fg: String(Theme.fg),
+                warning: String(Theme.warning),
                 panelBg: String(Theme.panelBg),
                 backgroundOpacity: Theme.backgroundOpacity
             }

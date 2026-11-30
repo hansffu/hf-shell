@@ -5,10 +5,13 @@ import qs.theme
 // panel is open): no box, since the panel itself grows out of the bar next
 // to it; the foreground turns primary and a marker sits on the screen edge.
 // Children can bind their colour to `foreground`. `tooltip` shows on hover.
+// A non-`clickable` one (an indicator) keeps the tooltip but has no hover
+// box or pointer cursor.
 Rectangle {
     id: button
 
     property bool active: false
+    property bool clickable: true
     property string tooltip: ""
     readonly property bool hovered: mouse.containsMouse
     readonly property color foreground: active ? Theme.primary : Theme.fg
@@ -26,8 +29,8 @@ Rectangle {
     implicitWidth: Theme.barWidth
     implicitHeight: Math.max(Theme.buttonHeight, holder.childrenRect.height + 8)
     radius: Theme.radius
-    color: hovered && !active ? Theme.surfaceHover : "transparent"
-    border.width: hovered && !active ? 1 : 0
+    color: hovered && !active && clickable ? Theme.surfaceHover : "transparent"
+    border.width: hovered && !active && clickable ? 1 : 0
     border.color: Theme.border
 
     // Active marker on the screen edge (the bar's outer side).
@@ -60,7 +63,10 @@ Rectangle {
 
         anchors.fill: parent
         hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: button.clicked()
+        cursorShape: button.clickable ? Qt.PointingHandCursor : Qt.ArrowCursor
+        onClicked: {
+            if (button.clickable)
+                button.clicked();
+        }
     }
 }

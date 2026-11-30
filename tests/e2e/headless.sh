@@ -552,8 +552,8 @@ hf panel close >/dev/null || true
 check "panel close closes any panel" wait_for 5 ui_field_is .panel null
 
 # --- Bluetooth and network buttons (bottom group) ---------------------------
-# Temporarily spaced apart: the bluetooth panel comes out of the bottom
-# corner (bottom edge), the network panel is a middle one. Without BlueZ
+# The bluetooth panel comes out of the bottom corner (bottom edge), the
+# network panel right above it reaches the bottom edge too. Without BlueZ
 # (no system bus in the e2e session) Bluetooth reports no adapter; the
 # network status needs the backend service that isn't there yet.
 fg=$(hf --json ui inspect | jq -r '.theme.fg // "" | ltrimstr("#")') || true
@@ -562,14 +562,9 @@ button_xy() { # name -> centre "x y"
 }
 button_y() { button_xy "$1" | cut -d' ' -f2; }
 check "bottom group: bluetooth at the bottom of the bar" wait_for 5 ui_field_is '.bars[0] | (.buttons.bluetooth.y + .buttons.bluetooth.height) == (.height - 4)' true
-# The gap only fits on a tall output (at scale 2 the 720 px output is 360
-# logical px, and the gap gives way to the workspaces).
-roomy=$((logical_height >= 600))
-if [ "$roomy" = 1 ]; then
-  check "...network above it, spaced apart (temporary)" ui_field_is '.bars[0].buttons | .bluetooth.y - (.network.y + .network.height) >= 100' true
-fi
-check "...network above it" ui_field_is '.bars[0].buttons | .network.y + .network.height <= .bluetooth.y - 4' true
+check "...network directly above it" ui_field_is '.bars[0].buttons | .network.y + .network.height == .bluetooth.y - 4' true
 check "...and below the workspaces" ui_field_is '.bars[0] | .buttons.network.y >= ([.workspaces[].bottom] | max)' true
+check "power: no UPower, so no battery and no power button" ui_field_is '"\(.power.available)|\(.bars[0].buttons.power.visible)"' 'false|false'
 check "symbolic icons: bluetooth drawn in the foreground colour" wait_for 5 pixel_xy_is "$(button_xy bluetooth)" "$fg"
 check "symbolic icons: network drawn in the foreground colour" pixel_xy_is "$(button_xy network)" "$fg"
 icon_corner() { # name -> "x y" inside the icon's transparent margin
@@ -611,9 +606,7 @@ click $(button_xy network) || true
 check "one click on network switches to its panel" wait_for 5 ui_field_is .panel.name network
 check "...a new opening" ui_field_is ".panel.gen > ${bt_gen:-1e9}" true
 check "...which settles after the bluetooth panel has left" wait_for 5 ui_field_is '.panelWindow.settled and (.bars[0].panels | length) == 1' true
-if [ "$roomy" = 1 ]; then
-  check "network panel is a middle panel" ui_field_is .panelWindow.edge none
-fi
+check "network panel reaches the bottom edge too" ui_field_is .panelWindow.edge bottom
 check "...centred on its button" ui_field_is "(.panelWindow.anchorY - $(button_y network)) | fabs <= 1" true
 check "...without NetworkManager: saying so" ui_field_is .panelContent.empty "Network status unavailable"
 check "marker moved to the network button" pixel_is 1 "$(button_y network)" ff8800
@@ -722,6 +715,9 @@ for a in 01 02 03; do bt pair hci0 "11:22:33:44:55:$a" || true; done
 bt connect hci0 11:22:33:44:55:01 || true
 bt connect hci0 11:22:33:44:55:02 || true
 bt battery "$bt_xm4" 80 || true
+# UPower appears (mocked): a battery at 45 %, discharging.
+upower_mock_start || true
+upower display 45 discharging 7500 0 || true
 wifi_dev=$(nm wifi-device wifi0 wlan0 30 | jq -r .) || true
 ap() { nm ap "$wifi_dev" "$@" | jq -r .; } # name ssid bssid MHz strength rsn-flags
 wpa2=392 eap=648 # RSN flags: CCMP + PSK / 802.1X key management
@@ -959,6 +955,57 @@ for dev in "$bt_xm4" "$bt_keys" "$bt_mouse" /org/bluez/hci0/dev_11_22_33_44_55_0
 hf panel open bluetooth >/dev/null || true
 check "no paired devices: empty state" wait_for 5 ui_field_is '.panelContent | "\(.empty)|\(.rows | length)"' 'No paired devices|0'
 hf panel close >/dev/null || true
+
+# --- Power (Quickshell.Services.UPower, mocked UPower) ---------------------
+power_btn() { hf --json ui inspect | jq -r ".bars[0].buttons.power | $1"; }
+check "power: the battery is found" wait_for 15 ui_field_is .power.available true
+check "...bar: icon and percent below the battery button" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.visible)|\(.icon)|\(.label)|\(.level)"' 'true|battery-good-symbolic|45%|medium'
+check "...tooltip: percent, state, time remaining" ui_field_is .bars[0].buttons.power.tooltip "$(printf 'Battery 45%%\nOn battery\nTime remaining: 2h 5m')"
+check "...in the bottom group, below bluetooth" ui_field_is '.bars[0].buttons | .power.y >= .bluetooth.y + .bluetooth.height' true
+check "...medium: icon in the warning colour" wait_for 5 pixel_xy_is "$(power_btn '"\(.iconCenter.x) \(.iconCenter.y)"')" "$(hf --json ui inspect | jq -r '.theme.warning | ltrimstr("#")')"
+power_y=$(power_btn '.y + .height / 2 | floor') || true
+check "...not clickable (no hover box, no pointer cursor)" ui_field_is .bars[0].buttons.power.clickable false
+# shellcheck disable=SC2046 # "x y"
+click $(power_btn '"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"') || true
+check "...a click opens nothing" ui_field_is .panel null
+# shellcheck disable=SC2046 # "x y"
+hover $(power_btn '"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"') 3 || true
+check "hovering the indicator shows its tooltip" wait_for 5 ui_field_is .bars[0].buttons.power.tooltipShown true
+snapshot 12a-power-medium "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 120 * s, 200 * s, (h - 200) * s }')"
+wait "$hover_pid" 2>/dev/null || true
+upower set Percentage 15.0 || true
+check "low (<= 20 %): danger level" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.label)|\(.level)"' '15%|low'
+upower set Percentage 8.0 || true
+check "critical (<= 10 %): danger level with a danger background" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.label)|\(.level)"' '8%|critical'
+danger_tinted() { # x y: the danger background (16 % #ff6c6b over the #305020 bar) is drawn here
+  local got
+  got=$(pixel_at "$1" "$2")
+  echo "pixel $1,$2 $got (want the red channel well above the bar's 30)"
+  [ $((16#${got:0:2})) -ge $((16#30 + 24)) ]
+}
+check "...background drawn behind the button" danger_tinted 4 "${power_y:-0}"
+snapshot 12b-power-critical "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 120 * s, 200 * s, (h - 200) * s }')"
+upower set State u:1 || true
+upower set TimeToFull 3600 || true
+check "charging: own level whatever the percent, tooltip time until full" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.level)|\(.tooltip)"' "$(printf 'charging|Battery 8%%\nCharging\nTime until full: 1h')"
+upower set TimeToFull 0 || true
+check "...no time known: no time line" wait_for 5 ui_field_is .bars[0].buttons.power.tooltip "$(printf 'Battery 8%%\nCharging')"
+upower set State u:2 || true
+upower set Percentage 80.0 || true
+upower set TimeToEmpty 300 || true
+check "high (> 50 %), minutes only" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.level)|\(.tooltip)"' "$(printf 'high|Battery 80%%\nOn battery\nTime remaining: 5m')"
+upower set TimeToEmpty 7199 || true
+check "...minutes rounded before splitting: 7199 s is 2h" wait_for 5 ui_field_is .bars[0].buttons.power.tooltip "$(printf 'Battery 80%%\nOn battery\nTime remaining: 2h')"
+upower set State u:4 || true
+upower set Percentage 100.0 || true
+check "fully charged on AC: said so, no time estimate" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.level)|\(.tooltip)"' "$(printf 'high|Battery 100%%\nFully charged')"
+upower set State u:5 || true
+upower set Percentage 60.0 || true
+check "waiting to charge (charge limit): plugged in, level by capacity" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.level)|\(.tooltip)"' "$(printf 'high|Battery 60%%\nPlugged in, not charging')"
+upower set Percentage 40.0 || true
+check "...a low capacity keeps its colour while charging is paused" wait_for 5 ui_field_is '.bars[0].buttons.power.level' medium
+upower set IsPresent false || true
+check "battery removed: the power button hides" wait_for 5 ui_field_is '"\(.power.available)|\(.bars[0].buttons.power.visible)"' 'false|false'
 
 new_ui=$(ui_pid) || true
 kill -TERM "$hf_pid"

@@ -104,14 +104,13 @@ PanelWindow {
     // Don't also bind `focusable`: it writes keyboardFocus (OnDemand/None).
     WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
-    // Height of the bottom group without its temporary gap; the apps and
-    // workspaces leave room for it. On an output too short for the group
-    // and one row of apps it is left out, so it never covers a workspace
-    // pill and the apps/workspaces keep their layout.
-    readonly property real bottomGroupHeight: bluetoothButton.height + 4 + networkButton.height
+    // Height of the bottom group; the apps and workspaces leave room for
+    // it. On an output too short for the group and one row of apps it is
+    // left out, so it never covers a workspace pill and the apps/workspaces
+    // keep their layout.
+    readonly property real bottomGroupHeight: bottomGroup.implicitHeight
     readonly property bool bottomGroupShown: bar.height - workspaceApps.y - 4 - workspaces.height - 4 - bottomGroupHeight - 4 >= Theme.buttonHeight
     readonly property real bottomGroupTop: bottomGroupShown ? bar.height - 4 - bottomGroupHeight : bar.height
-    readonly property real bottomGroupGap: 200
 
     Rectangle {
         id: strip
@@ -148,28 +147,30 @@ PanelWindow {
             output: bar.modelData?.name ?? ""
         }
 
-        // Bottom group, bottom-up: bluetooth, network.
-        BluetoothButton {
-            id: bluetoothButton
+        // Bottom group (AGS order, top-down); hidden buttons take no room.
+        Column {
+            id: bottomGroup
 
             anchors.horizontalCenter: parent.horizontalCenter
             y: bar.height - 4 - height
+            spacing: 4
             visible: bar.bottomGroupShown
-            output: bar.modelData?.name ?? ""
-        }
 
-        // TEMPORARY gap (up to bottomGroupGap) above bluetooth, so its
-        // panel comes out of the bottom corner and this one's is a middle
-        // panel while panel switching is tried out; never over the workspaces.
-        NetworkButton {
-            id: networkButton
+            NetworkButton {
+                id: networkButton
 
-            readonly property real lowest: bluetoothButton.y - 4 - height
+                output: bar.modelData?.name ?? ""
+            }
 
-            anchors.horizontalCenter: parent.horizontalCenter
-            y: Math.min(lowest, Math.max(lowest - bar.bottomGroupGap, workspaces.y + workspaces.height + 4))
-            visible: bar.bottomGroupShown
-            output: bar.modelData?.name ?? ""
+            BluetoothButton {
+                id: bluetoothButton
+
+                output: bar.modelData?.name ?? ""
+            }
+
+            PowerButton {
+                id: powerButton
+            }
         }
     }
 
@@ -182,7 +183,8 @@ PanelWindow {
         buttons: () => ({
                 clock: clockButton.geometry(),
                 network: networkButton.inspect(),
-                bluetooth: bluetoothButton.inspect()
+                bluetooth: bluetoothButton.inspect(),
+                power: powerButton.inspect()
             }),
         layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
         keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus)

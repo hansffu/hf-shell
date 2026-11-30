@@ -6,7 +6,7 @@ state and custom integrations, and doubles as a CLI for keybindings.
 
 > **Migration in progress.** This branch replaces the AGS/Astal implementation
 > (still on `main` and tagged `ags-final`). It currently ships the bar with a
-> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet) and bluetooth panels; see [TODO.org](TODO.org) for the backlog.
+> clock and its calendar panel, niri workspaces and workspace apps, network (Wi-Fi/Ethernet) and bluetooth panels, battery indicator; see [TODO.org](TODO.org) for the backlog.
 
 ## Install
 

@@ -11,6 +11,8 @@ live in AGENTS.md and the code.
   buttons, workspaces and workspace apps.
 - Bar button :: Something clickable on the bar, with hover styling and an
   optional tooltip. Usually opens a panel; the active one is highlighted.
+- Indicator :: A bar button that only shows something (icon, label,
+  tooltip) and has no click action, e.g. the battery.
 - Panel :: What opens from a bar button: one surface with the bar that grows
   out of its button. Its shape follows from where it ends up (it joins the
   screen edge when it reaches it). One panel is open at a time; Escape or an

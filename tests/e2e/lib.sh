@@ -15,6 +15,7 @@ HF_E2E_VNC_CLICK=$e2e_dir/vnc-click.py
 HF_E2E_FAKE_NIRI=$e2e_dir/fake-niri.py
 HF_E2E_NM_MOCK=$e2e_dir/nm-mock.py
 HF_E2E_BT_MOCK=$e2e_dir/bt-mock.py
+HF_E2E_UPOWER_MOCK=$e2e_dir/upower-mock.py
 bin=""
 qml=""
 keep=0
@@ -89,7 +90,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $system_bus_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $system_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -325,6 +326,14 @@ bt_mock_start() {
   wait_for 5 bt ping
 }
 bt() { python3 "$HF_E2E_BT_MOCK" "$@"; }
+# Mocked UPower (python-dbusmock's upower template), driven by upower-mock.py.
+upower_pid=""
+upower_mock_start() {
+  python3 -m dbusmock --system --template upower >>"$out/upower-mock.log" 2>&1 &
+  upower_pid=$!
+  wait_for 5 upower ping
+}
+upower() { python3 "$HF_E2E_UPOWER_MOCK" "$@"; }
 
 hf() { "$bin" "$@"; }
 ui_connected() { hf status 2>/dev/null | grep -q 'UI: connected'; }

@@ -124,7 +124,7 @@ Design agreed with the user on a canvas (variants E "corner" + B2 "drawer").
 - [X] Manual check on real niri (user): panel over a fullscreen window, Escape right after a click/CLI open, focus returns; animation inspected at 10x. Bug found: binding the bar's =focusable= wrote keyboardFocus=OnDemand (niri focuses on-demand surfaces only on click) -> removed; e2e asserts exclusive while open, none after
 - [X] Bottom-edge placement in e2e: the bluetooth panel (bottom-group button) comes out of the bottom corner (tails into the bar above and the bottom edge, blur parts 0,3)
 - [X] Panel switching with real bar buttons (bluetooth ⇄ network): one click switches (new gen, the old panel shrinks away first), the active marker and primary icon move with it, clicking the active button closes; the strict close-before-open ordering stays in the slow kit test
-- [ ] TEMPORARY: gap (=Bar.bottomGroupGap=, up to 200 px, gives way to the workspaces) between the network and bluetooth buttons, so one panel is a bottom-corner panel and the other a middle one while the user tries out the animations; remove it (and the e2e "spaced apart"/"middle panel" checks) for bar layout parity
+- [X] Network and Bluetooth buttons together at the bottom of the bar (the temporary gap for trying out the animations is gone; e2e: network directly above bluetooth, both panels reach the bottom edge)
 - [X] Blur with the panel's exact shape: =BackgroundEffect.blurRegion= (ext-background-effect-v1, niri ≥ 26.04) = panel rect (rounded outer corners) + each drawn tail (square minus its circle). Real niri showed the =hf-shell-bar= layer-rule blur covering the whole window rectangle, tails included
 - [X] Panel drawn inside the bar's surface (one surface, one blur/xray): two surfaces got separate backdrops on real niri (bar: wallpaper, panel: the window behind it). Bar widens while open; exclusive zone = strip; keyboard Exclusive only while open; mask/blur = strip + panel shape; scrim has a hole for the panel. The bar now always requests blur via the protocol (a niri rule can still disable it)
 - [X] E2E: no QML ReferenceError/TypeError in the UI log (caught a broken blur Region that layout checks missed)
@@ -134,7 +134,7 @@ Design agreed with the user on a canvas (variants E "corner" + B2 "drawer").
 - [X] Bottom group gives way on outputs too short for it plus one row of apps (hidden; apps and workspaces keep their layout, nothing covers a pill); e2e on the compact output at scale 2
 - [X] =panels/EmptyState= (muted icon + text), =Panel.subtitle=, =BarButton.tooltip= (+ =geometry()= for =ui inspect= =bars[].buttons=)
 - [ ] Controls: Select (dropdown), Switch, Slider, ToggleButton, ListRow/ScrollList — each with its named M3 consumer
-** TODO Clock popover                                                :preserve:
+** DONE Clock popover                                                :preserve:
 Depends: M1 panel framework
 - [X] Click opens a calendar panel (AGS: plain =Gtk.Calendar=); done in M1 as the panel framework's first consumer (month navigation, today highlighted)
 ** TODO Audio (Quickshell.Services.Pipewire)                         :preserve:
@@ -146,10 +146,13 @@ Depends: M1
 - [ ] Device profile dropdown: available profiles only, available-first then priority; hidden if ≤ 1 profile. Check Quickshell Pipewire exposes profiles — if not, backend (=pw-cli= / WirePlumber D-Bus) :infra:
 - [ ] Slider 0–1.5, step 0.01
 - [ ] =PwObjectTracker= for live volume/mute of default sink/source
-** TODO Power (Quickshell.Services.UPower)                           :preserve:
-- [ ] Hidden without a present battery
-- [ ] Icon + percent; classes: charging; ≤10 % critical (danger text+bg); ≤20 % low (danger); ≤50 % medium (warning); else high
-- [ ] Tooltip "Battery NN%", Charging/On battery, time to full/empty as =Xh Ym=; no click action
+** DONE Power (Quickshell.Services.UPower)                           :preserve:
+- [X] Hidden without a present battery (=services/PowerStatus=: UPower's display device, type Battery and present)
+- [X] Icon (UPower's icon name) + percent; levels: charging; ≤10 % critical (danger text+bg); ≤20 % low (danger); ≤50 % medium (warning); else high
+- [X] Tooltip "Battery NN%", Charging / Fully charged / Plugged in, not charging (PendingCharge, e.g. a charge limit) / On battery, time to full/empty as =Xh Ym= only while (dis)charging (total minutes rounded first: never "1h 60m"; AGS said "On battery" on AC and could); no click action (=BarButton.clickable: false=: no hover box or pointer)
+- [X] E2E: python-dbusmock upower template (=tests/e2e/upower-mock.py=, started before the UI restart): no UPower → hidden; levels, tooltips (full, pending charge, rounding), danger background, tooltip popup on the bottommost button stays on screen (12a), battery removed; snapshots 12a/12b
+- [ ] Power profiles (=PowerProfiles=, power-profiles-daemon) were not in AGS; not planned
+- [ ] Manual check on a real laptop battery (user)
 ** WIP Network                                                       :preserve:
 User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown secured network asks for its password inside the panel (not a secret agent); the settings app is launched from QML (=services/AppLauncher=, no Rust).
 - [X] Skeleton (for panel switching), replaced by the real panel below
