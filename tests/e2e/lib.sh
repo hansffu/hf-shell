@@ -531,7 +531,7 @@ notify_signal_seen() { # member id [arg]
 
 hf() { "$bin" "$@"; }
 ui_connected() { hf status 2>/dev/null | grep -q 'UI: connected'; }
-ui_pid() { pgrep -P "$hf_pid" | head -n1; }
+ui_pid() { pgrep -P "$hf_pid" -f '^[^ ]*/quickshell ' | head -n1; } # not the pw-dump monitor
 
 # Start the backend (which starts the UI) and wait for the UI to connect.
 e2e_start_shell() {

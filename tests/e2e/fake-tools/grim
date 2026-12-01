@@ -1,0 +1,6 @@
+#!/bin/sh
+# Fake grim: logs its arguments and writes a small PNG to the target file.
+echo "grim $*" >>"$HF_E2E_TOOLS_LOG"
+for target; do :; done
+[ "$target" = "-" ] && exit 0
+magick -size 300x200 xc:'#d08770' "png:$target"

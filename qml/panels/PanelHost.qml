@@ -314,6 +314,8 @@ Item {
             sound: soundPanel,
             settings: settingsPanel,
             tray: trayPanel,
+            sysmon: sysmonPanel,
+            screen: screenPanel,
             kit: PanelState.kitFixture ? kitPanel : null
         })
 
@@ -357,6 +359,18 @@ Item {
         id: trayPanel
 
         TrayPanel {}
+    }
+
+    Component {
+        id: sysmonPanel
+
+        SystemMonitorPanel {}
+    }
+
+    Component {
+        id: screenPanel
+
+        ScreenToolkitPanel {}
     }
 
     // E2E-only panel (HF_SHELL_E2E_KIT_PANEL): fixture content in the shared

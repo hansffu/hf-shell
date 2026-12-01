@@ -1,0 +1,22 @@
+#!/bin/sh
+# Fake slurp: a fixed region. Like the real one, it first reads predefined
+# rectangles from stdin when that isn't a terminal (so an open stdin pipe
+# blocks it); with -r it "clicks" the first of them (logged). With
+# $HF_E2E_SLURP_HOLD set, it waits like an open picker until it gets a
+# signal (logged as cancelled).
+echo "slurp $*" >>"$HF_E2E_TOOLS_LOG"
+boxes=""
+[ -t 0 ] || boxes=$(cat)
+if [ -n "${HF_E2E_SLURP_HOLD:-}" ]; then
+  sleep 30 &
+  trap 'kill $!; echo "slurp cancelled" >>"$HF_E2E_TOOLS_LOG"; exit 1' INT TERM HUP
+  wait
+  exit 1
+fi
+if [ "${1:-}" = "-r" ]; then
+  printf '%s\n' "$boxes" | sed 's/^/slurp box /' >>"$HF_E2E_TOOLS_LOG"
+  [ -n "$boxes" ] || exit 1
+  printf '%s\n' "$boxes" | head -n1 | cut -d' ' -f1,2
+  exit 0
+fi
+echo "10,20 300x200"

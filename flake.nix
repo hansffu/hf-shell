@@ -21,6 +21,31 @@
         pkgs.hicolor-icon-theme
       ];
 
+      # Runtime tools of scripts/screen-toolkit (screenshots, analysis,
+      # recording, notifications).
+      screenToolkitDeps = with pkgs; [
+        coreutils
+        gawk
+        gnused
+        util-linux # setpriv: the recorder dies with the script
+        grim
+        slurp
+        satty
+        hyprpicker
+        imagemagick
+        tesseract
+        zbar
+        curl
+        jq
+        wl-clipboard
+        wl-screenrec
+        ffmpeg
+        gifski
+        zenity
+        libnotify
+        xdg-utils
+      ];
+
       hf-shell =
         assert lib.assertMsg (lib.versionAtLeast quickshell.version "0.3.0")
           "hf-shell needs quickshell >= 0.3.0 (found ${quickshell.version})";
@@ -35,6 +60,7 @@
               ./Cargo.lock
               ./src
               ./qml
+              ./scripts
             ];
           };
           cargoLock.lockFile = ./Cargo.lock;
@@ -52,9 +78,18 @@
             export HF_SHELL_DEFAULT_QML_DIR="$out/share/hf-shell/qml"
           '';
 
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+
+          # The screen toolkit sits next to the QML (qml/services/ScreenToolkit.qml
+          # finds it at ../scripts/screen-toolkit), with its tools on its PATH.
+          # niri itself comes from the session's PATH.
           postInstall = ''
-            mkdir -p $out/share/hf-shell
+            mkdir -p $out/share/hf-shell/scripts
             cp -r qml $out/share/hf-shell/qml
+            install -m755 scripts/screen-toolkit $out/share/hf-shell/scripts/screen-toolkit
+            patchShebangs $out/share/hf-shell/scripts
+            wrapProgram $out/share/hf-shell/scripts/screen-toolkit \
+              --prefix PATH : ${lib.makeBinPath screenToolkitDeps}
           '';
 
           meta = {

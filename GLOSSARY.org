@@ -47,6 +47,12 @@ live in AGENTS.md and the code.
   pop up.
 - OSD :: The short card above the popups after a volume, microphone or
   brightness change (or a screen capture event).
+- System monitor :: The bar's CPU / memory / temperature readout and its
+  panel with live graphs (the last 90 seconds).
+- Screen toolkit :: The panel of screenshot, pin, analysis and screen
+  capture tools (=scripts/screen-toolkit=).
+- Pin :: A captured region or chosen image shown in its own small window.
+- Stop button :: The bar button shown while a screen recording runs.
 - Switch animation (blob) :: How one open panel turns into another when
   switching.
 

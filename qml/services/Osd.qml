@@ -25,7 +25,12 @@ Singleton {
     function show(state: var): void {
         current = state;
         shownCount += 1;
-        hide.restart();
+        hideTimer.restart();
+    }
+
+    function hide(): void {
+        hideTimer.stop();
+        current = null;
     }
 
     function percent(value: real): int {
@@ -65,7 +70,7 @@ Singleton {
     }
 
     Timer {
-        id: hide
+        id: hideTimer
 
         interval: 1400
         onTriggered: root.current = null

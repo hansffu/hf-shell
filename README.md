@@ -38,7 +38,7 @@ Every other subcommand talks to the running shell:
 | --- | --- |
 | `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, backlight device, config path |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
-| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `notifications`, `bluetooth`, `network`, `sound`, `settings`); one panel is open at a time |
+| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `notifications`, `bluetooth`, `network`, `sound`, `settings`, `sysmon`, `screen`); one panel is open at a time |
 | `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
@@ -100,6 +100,44 @@ switch of the default) and screen brightness, above the popups for 1.4 s.
 Brightness follows the first `/sys/class/backlight` device with a maximum,
 via inotify and kernel uevents (a device that appears later is picked up).
 The popup surface's layer namespace is `hf-shell-notifications`.
+
+## System monitor
+
+The bar's system monitor shows CPU %, memory % (MemTotal − MemAvailable) and
+the CPU temperature, each in the danger colour above 70 % / 70 % / at 70 °.
+Its panel adds the load average, used/available memory, processes, uptime
+and 90-second graphs. One 1 s sampler for all bars reads `/proc` and the
+CPU sensors (hwmon chips like `coretemp`/`k10temp`/`zenpower` or CPU-looking
+labels, else CPU thermal zones; the hottest one), found once at UI start.
+
+## Screen toolkit
+
+The screen toolkit panel runs `scripts/screen-toolkit` (installed with its
+tools on its PATH): screenshots to annotate in satty (region, full screen,
+the focused window, screenshotted by niri itself: `niri msg action screenshot-window`, which also copies it to the clipboard), measure, pin a
+region or an image as a window, colour picker, palette, OCR, QR/barcodes,
+and Lens (**uploads the region to uguu.se** and opens Google Lens). Results
+go to the clipboard and a notification. Screen capture (MP4/GIF; region or
+full screen; manual or 10/30/60 s) records until the bar's stop
+button; a UI restart ends a recording. Settings, as environment variables
+of the shell:
+
+| Variable | Default |
+| --- | --- |
+| `SCREEN_TOOLKIT_SCREENSHOT_DIR` | `~/Pictures/Screenshots` |
+| `SCREEN_TOOLKIT_VIDEO_DIR` | `~/Videos` |
+| `SCREEN_TOOLKIT_FILENAME_FORMAT` | `%Y-%m-%d_%H-%M-%S` |
+| `SCREEN_TOOLKIT_OCR_LANG` | `eng` |
+
+Pins are normal windows titled `Pinned: <file>`; a client can't ask niri
+to float a window, so float them with a window rule:
+
+```kdl
+window-rule {
+    match title="^Pinned: "
+    open-floating true
+}
+```
 
 ## Niri
 
@@ -206,6 +244,8 @@ The settings panel (gear button) can pick the primary monitor instead; that choi
 | `HF_SHELL_LOG` | Backend log filter, e.g. `debug` or `hf_shell::server=debug` (default `info`) |
 | `HF_SHELL_QML_DIR` | Run QML from this directory instead of the installed copy (development; enables hot reload) |
 | `HF_SHELL_QUICKSHELL` | Quickshell binary to run |
+| `HF_SHELL_PROC_DIR`, `HF_SHELL_SYS_DIR` | `/proc` and `/sys` for the system monitor (tests) |
+| `HF_SHELL_SCREEN_TOOLKIT` | Screen toolkit script (default: `scripts/screen-toolkit` next to the QML directory) |
 | `HF_SHELL_BACKLIGHT_DIR` | Backlight class directory for the brightness OSD (default `/sys/class/backlight`; tests) |
 
 ## Development

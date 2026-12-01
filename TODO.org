@@ -58,7 +58,7 @@ Depends: panel framework
 - [X] Escape from nested popups (tray menus, dropdowns) closes them first: Select takes focus while open; the tray menu panel goes back from a submenu first
 - [X] Settings-panel override of the primary output (M3 settings panel)
 - [X] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes (M3 tray, M4 popups/OSD)
-- [ ] Per-monitor widgets: notification button panel placement (done, M4: per bar), screen toolkit pins → M5 (workspaces, workspace apps: done in M2)
+- [X] Per-monitor widgets: notification button panel placement (done, M4: per bar), screen toolkit pins (M5: on the bar's output) (workspaces, workspace apps: done in M2)
 - [X] =HF_SHELL_ICON_THEME= (default Papirus-Dark): Quickshell 0.3.0 reads =QS_ICON_THEME= at startup (=launch.cpp=); the supervisor sets it (M2, e2e-tested with a fixture theme)
 - [X] Bundle fallback icon themes: adwaita + hicolor appended to the UI's =XDG_DATA_DIRS= (baked in as =HF_SHELL_FALLBACK_DATA_DIRS=). Caveat: Qt only falls back through the theme's =Inherits= chain (GTK implicitly used Adwaita), so a theme that neither has nor inherits =application-x-executable= (or an uninstalled =HF_SHELL_ICON_THEME=) shows no fallback icon
 - [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly) → first symbolic-icon consumer (M3 audio/network/bluetooth); workspace apps use full-colour app icons, no snapshot showed a need
@@ -208,7 +208,7 @@ Depends: M1 primary output
 - [ ] The choice applies at once and is saved in the background (serialized, atomic): a backend exit right after choosing, or a disk error (logged), keeps the previous saved choice
 ** DONE Bar layout parity                                            :preserve:
 - [X] Existing widgets in AGS order: top clock, workspace apps, tray (primary); centre workspaces; bottom network, bluetooth, sound, power, settings
-- [ ] Later slots: notification button (done, M4) and Slack (top, after the clock); screen toolkit, capture stop, system monitor (bottom, above network) → M5
+- [X] Later slots: notification button (done, M4); screen toolkit, capture stop, system monitor (bottom, above network: done, M5); Slack (top, after the clock) → Later
 
 * DONE M4 Notifications and OSD
 User decisions: history and do not disturb are UI state (lost on a UI restart: "don't need to worry about losing notifications on restart"); no backend for notifications; brightness is a backend service.
@@ -251,25 +251,53 @@ Depends: M3 audio, popup window
 - [X] Brightness OSD: backend =services/backlight.rs=, first =/sys/class/backlight/*= by name with max > 0; inotify on the device directory, no polling; first reading is the baseline; =osd.brightness= event :fix:
 - [X] Card: 32px icon, label ("Volume 45%", "Muted", "Microphone muted", "Brightness 70%"), 0.5rem primary level bar clamped 0..1, 1400 ms, replaced and restarted
 - [X] Re-detect backlight device on hotplug: inotify on the class dir + kernel uevents (SUBSYSTEM=backlight) :fix:
-- [ ] Label-only OSD for screen capture events: the card supports it (value null); the trigger comes with the M5 screen toolkit
+- [X] Label-only OSD for screen capture events (M5 screen toolkit)
 - [ ] Mic OSD not e2e-tested: the fixture's source is virtual (no audio object in Quickshell 0.3); same code path as volume
 - [ ] Manual check (user): real backlight keys / brightnessctl, a backlight appearing after start (uevents), volume keys
 - [ ] =hf-shell osd …= / =notifications …= CLI commands: M6
 
-* TODO M5 Rust data services
-** TODO System monitor service                                       :preserve:
-Depends: M0
-- [ ] One shared 1 s sampler in the backend (AGS ran one per bar sharing global history and never stopped them) :fix:
-- [ ] CPU % from =/proc/stat= deltas; memory from MemTotal − MemAvailable; load average; process count from =/proc/loadavg=; uptime "Xd Yh" / "Xh Ym" / "Xm"
-- [ ] CPU temperature: hwmon (name ∋ coretemp|k10temp|zenpower|cpu|acpi, or label ∋ tctl|tdie|tccd|package|core|cpu) else thermal zones (type ∋ x86_pkg_temp|cpu|k10temp|coretemp|acpitz); max of readings; millidegree normalisation
-- [ ] 90-sample histories for CPU, temperature, memory
-- [ ] Only sample while someone needs it? (bar always shows values → keep 1 s, but skip history publishing when no panel open) :new:
-** TODO System monitor widget                                        :preserve:
-Depends: system monitor service, M1 panels
-- [ ] Bar: 3 stacked rows CPU %, memory %, temperature "NN°" with thermometer glyph; danger when CPU > 70, mem > 70, temp ≥ 70; tooltip "CPU x% · Temp y° · Memory z%"
-- [ ] Panel "System Monitor" / "Live": CPU (usage, load, blue graph), CPU Temperature ("Package", orange graph /100), Memory ("x% of Y GiB", used, available, purple graph), System (processes, uptime)
-- [ ] Graphs 280×82, 8px padding, gridlines 25/50/75 %, filled area + 2px line; hover crosshair + dot + tooltip
-** TODO Slack unread service                                         :preserve:
+* DONE M5 Data widgets (system monitor, screen toolkit)
+Decided with the user: no Rust in M5. Both are QML (+ the script); Rust only
+for a clear benefit (persistent sockets, persisted state, rules worth unit
+tests, work that could block the UI), not to survive UI restarts (AGENTS.md
+reworded). Slack moved out (unreliable; see "Later").
+** DONE System monitor service                                       :preserve:
+- [X] One shared 1 s sampler (=services/SystemMonitor.qml= singleton, one =Timer= for all bars; AGS ran one per bar) :fix:
+- [X] CPU % from =/proc/stat= deltas (an unchanged file keeps the last value); memory MemTotal − MemAvailable; load average; process count from =/proc/loadavg=; uptime "Xd Yh" / "Xh Ym" / "Xm"
+- [X] CPU temperature: hwmon (name ∋ coretemp|k10temp|zenpower|cpu|acpi, or label ∋ tctl|tdie|tccd|package|core|cpu) else thermal zones (type ∋ x86_pkg_temp|cpu|k10temp|coretemp|acpitz); max of readings; millidegree normalisation. Sensors found once at UI start (short =sh= Process: FileView can't list directories); a sensor appearing later needs a UI restart
+- [X] 90-sample histories for CPU, temperature (only real readings), memory; UI state (lost on UI restart, by decision)
+- [X] FileView loads (async, off the GUI thread; /proc read to EOF); =HF_SHELL_PROC_DIR= / =HF_SHELL_SYS_DIR= for the e2e fixtures
+- [-] Only sample while someone needs it: dropped (the bar always shows values)
+** DONE System monitor widget                                        :preserve:
+- [X] Bar: 3 stacked rows CPU %, memory %, temperature "NN°" with a thermometer glyph; danger when CPU > 70, mem > 70, temp ≥ 70; tooltip "CPU x% · Temp y° · Memory z%"
+- [X] Panel "System Monitor" / "Live": CPU (usage, load, primary graph), CPU Temperature ("Package", warning graph /100, "No temperature sensor" without one), Memory ("x% of Y GiB", used, available, secondary graph), System (processes, uptime)
+- [X] =widgets/Graph.qml=: 280×82 Canvas, 8px padding, gridlines 25/50/75 %, filled area + 2px line; hover crosshair + dot + "label value" in the graph (tooltips are for bar items)
+- [ ] Manual check (user): sensor choice and values on the real machines (AMD/Intel)
+** DONE Screen toolkit                                               :preserve:
+- [X] Keep =scripts/screen-toolkit=; the package installs it at =share/hf-shell/scripts= (next to the QML, found as =../scripts=) wrapped with its tools on PATH (grim, slurp, satty, hyprpicker, imagemagick, tesseract, zbar, curl, jq, wl-clipboard, wl-screenrec, ffmpeg, gifski, zenity, libnotify, xdg-utils, util-linux); =swappy= dropped; niri from the session PATH :infra:
+- [ ] =nix build= not run in the sandbox (no nix): check the package build and the wrapped script (user)
+- [X] Env: =SCREEN_TOOLKIT_SCREENSHOT_DIR=, =SCREEN_TOOLKIT_VIDEO_DIR=, =SCREEN_TOOLKIT_FILENAME_FORMAT=, =SCREEN_TOOLKIT_OCR_LANG= (README)
+- [X] Panel "Screen Toolkit": Screenshot (Annotate, Full Screen, Window, Measure), Pin (Region, Image), Analyze (Color, Palette, OCR, QR, Lens), Screen Capture; hovered tool's description in the panel footer
+- [X] Every action closes the panels and runs once no bar draws a panel (plus one frame; it would be in a capture); label OSD for actions that wait for a selection; Full Screen / Window / non-region recordings hide any OSD instead (it would be captured) :fix:
+- [ ] Manual check (user): no panel or OSD remnants in Full Screen / Window captures on real niri
+- [X] "Full" (screenshot and recording) is the bar's output, not every output (AGS: =grim= of all outputs; recorders need =-o= with several outputs) :fix:
+- [X] A recording whose recorder wrote nothing says "Recording failed" instead of "saved"
+- [X] System monitor: CPU temperature falls back to thermal zones when no matching hwmon input gives a valid reading (AGS semantics)
+- [X] Pinned image windows: =FloatingWindow= (0.3.0 has title/minimumSize), 420×280, min 240×160, header with basename + close; =screen= set to the bar's output
+- [ ] Manual check (user): pins open on the output whose bar was clicked under niri (focus may move while slurp/the file picker runs); if not, move them with niri's MoveWindowToMonitor
+- [X] Capture section inline in the panel (format MP4/GIF, area Region/Full, duration Manual/10/30/60 s; choices reset per open) instead of AGS's nested popover; Start → "Recording [Ns ]region FMT" OSD for region
+- [X] Recording owned by a QML Process: the script records in the foreground (=record FORMAT SCOPE=, prints "recording" once the recorder runs), Stop = SIGINT (the script stops the recorder, converts GIF, notifies); timed stop = QML Timer; the recorder gets SIGINT if the script dies (=setpriv --pdeathsig=) or the UI dies (the Process's stdin pipe closes: Quickshell doesn't kill children when it is killed; e2e kills the UI with SIGKILL mid-recording). The script runs in its own process group (=setsid=), so a caller going away while the region picker is open cancels the picker (SIGTERM to the group) and no recorder starts (e2e: script-level check with a holding fake slurp). No pid/meta files, no =status= polling; a UI restart ends a recording (accepted) :fix:
+- [X] Stop button (danger tint, "Stop recording (m:ss)", only while recording)
+- [X] Window screenshot on niri: =niri msg action screenshot-window --id ID --path FILE= of the focused window (else the active window of the bar output's workspace). Real niri (user's eDP-1) reports =tile_pos_in_workspace_view: null= for tiled windows, so no grim crop is possible; the "active window" and "click a window" versions both failed there. niri also copies it to the clipboard :fix:
+- [X] Recording area "Window" dropped (user): niri gives no rectangle for a tiled window; Region covers it
+- [X] Fix (found by the user): slurp reads predefined rectangles from a non-terminal stdin, so under a QML Process (open stdin pipe) the picker never appeared (pin, region recording). The script gives every tool =/dev/null= as stdin; the caller's pipe stays on fd 3 for the recording's lifetime watcher. The e2e fake slurp reads stdin like the real one
+- [ ] Manual check (user): window capture on real niri (secondary output, scrolled workspace, floating window): needs =tile_pos_in_workspace_view= from niri
+- [X] Lens uploads to uguu.se: said in its description and the README :preserve:
+- [ ] Later: move script logic into Rust/QML where it simplifies state handling :new:
+- [ ] Manual cleanup (user): remove leftover =~/.local/state/hf-shell/translucent-backgrounds= (written by an older setup, contents unknown, so not deleted automatically) :infra:
+
+* TODO Later
+** TODO Slack unread (moved out of M5: unreliable)                                         :preserve:
 Depends: M2 (window presence), M3 tray (fallback)
 - [ ] Visible only when a niri window's app_id/title contains the word "slack" (tray items deliberately ignored for visibility)
 - [ ] Source: =$XDG_CONFIG_HOME/Slack/storage/root-state.json=; watch with inotify instead of 5 s polling :fix:
@@ -277,18 +305,6 @@ Depends: M2 (window presence), M3 tray (fallback)
 - [ ] Fallback when unreadable: max number parsed from Slack tray items + window titles (patterns: "(N)", "N unread|notifications|mentions|messages|new items", reverse order, bare "unread" = 1, "no|0 unread" = 0; tray text with "unread"+"notification" when a Slack window exists)
 - [ ] Badge (primary pill, > 0), tooltip per workspace "Name: N unread, M highlights" or "Slack: N unread"
 - [ ] Click: focus Slack window, else activate Slack tray item; icon from desktop entry "slack"
-** TODO Screen toolkit                                               :preserve:
-Depends: M1 panels, M2 (window geometry), M4 OSD
-- [ ] Keep =scripts/screen-toolkit= initially; install it and its runtime deps (grim, slurp, satty, hyprpicker, imagemagick, tesseract, zbar, curl, wl-clipboard, wl-screenrec/wf-recorder, gifski, ffmpeg, zenity, libnotify, xdg-utils, jq) on its PATH; drop unused =swappy= :infra:
-- [ ] Env: =SCREEN_TOOLKIT_SCREENSHOT_DIR= (~/Pictures/Screenshots), =SCREEN_TOOLKIT_VIDEO_DIR= (~/Videos), =SCREEN_TOOLKIT_FILENAME_FORMAT= (%Y-%m-%d_%H-%M-%S), =SCREEN_TOOLKIT_OCR_LANG= (eng)
-- [ ] Panel "Screen Toolkit": Screenshot (Annotate, Full Screen, Window, Measure), Pin (Region, Image), Analyze (Color, Palette, OCR, QR, Lens); every action closes panels then shows a label OSD
-- [ ] Pinned image windows: normal toplevel, 420×280 default, resizable, min 240×160, header with basename + close; on the bar's monitor
-- [ ] Capture submenu: format MP4/GIF, area Region/Window/Full, duration Manual/10/30/60 s; choices reset per open; Start → OSD "Recording [Ns ]<scope> <FMT>"
-- [ ] Recording state owned by the backend (pid/meta in =$XDG_STATE_HOME/hf-shell/screen-toolkit/=), pushed to UI; stop button (danger tint, "Stop recording (m:ss)") without per-bar 1 s =status= polling :fix:
-- [ ] Window scope on niri (AGS used =hyprctl activewindow=, broken) → geometry from niri IPC :fix:
-- [ ] Lens uploads to uguu.se — keep, but make it explicit in the UI (privacy) :preserve:
-- [ ] Later: move script logic into Rust where it simplifies state handling :new:
-- [ ] Clean up leftover =~/.local/state/hf-shell/translucent-backgrounds= (unused since the opacity setting) :infra:
 
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls
@@ -360,4 +376,5 @@ Depends: M1 panel framework
 - [ ] Decide each :fix: item explicitly (keep AGS behaviour or change it) and note it in README
 - [ ] Confirm nix-dots works by only changing the flake input (=github:hansffu/hf-shell/quickshell=, then =main=); keep =inputs.nixpkgs.follows=
 - [ ] nix-dots: keep layer rule =^hf-shell-bar$=; add rules for any new namespaces
+- [ ] nix-dots: window rule =match title="^Pinned: "= → =open-floating true= for screen toolkit pins (README); a client can't request floating
 - [ ] Merge =quickshell= into =main=

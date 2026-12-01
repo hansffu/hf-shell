@@ -77,6 +77,7 @@ Singleton {
             audio: AudioStatus.inspect(),
             osd: Osd.inspect(),
             osdShown: Osd.shownCount,
+            screenToolkit: ScreenToolkit.inspect(),
             notifications: Object.assign(Notifications.inspect(), {
                 popups: UiState.popupWindow?.inspect() ?? [],
                 settled: UiState.popupWindow?.settled ?? true,

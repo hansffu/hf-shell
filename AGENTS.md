@@ -30,15 +30,21 @@ hf-shell <command> ──────▶ same socket (CLI client)
 | Put it in **QML** when… | Put it in **Rust** when… |
 | --- | --- |
 | It is layout, styling, animation, input handling | It needs a persistent socket/stream (Niri IPC, Goblins JSON-RPC) |
-| It is transient UI state (panel open, hover, query text) | It must persist, or be shared by all monitors/windows |
-| A Quickshell module covers it: `SystemClock`, `Services.Pipewire`, `Services.Notifications`, `Services.SystemTray`, `Services.UPower`, `Services.Mpris`, `Bluetooth`, `Networking`, `DesktopEntries`, `Wayland.ToplevelManager` | It parses files (TOML, JSON state files), samples /proc or /sys, or orchestrates external processes |
+| It is transient UI state (panel open, hover, query text), even if it is lost on a UI restart | It must persist (state files), or must outlive the UI |
+| A Quickshell module covers it: `SystemClock`, `Services.Pipewire`, `Services.Notifications`, `Services.SystemTray`, `Services.UPower`, `Services.Mpris`, `Bluetooth`, `Networking`, `DesktopEntries`, `Wayland.ToplevelManager` | It parses config/state files with rules worth unit tests (TOML, JSON state) |
+| It reads a few small files (`FileView`, asynchronous) or runs a user-started process (`Process`, `execDetached`), e.g. the system monitor, the screen toolkit | It could block or load the UI thread (heavy parsing, many files, blocking I/O) |
 | | A CLI command must work even when the UI is down |
 
-Prefer Quickshell built-ins over reimplementing them in Rust. QML must not
-poll files or keep long-lived helper processes — ask the backend. Starting a
-desktop app (e.g. a settings app) is fine from QML: `services/AppLauncher`
-(`Quickshell.execDetached`, first installed of a candidate list). Rust must not
-make layout decisions.
+Rust has a real complexity cost (protocol topic, wiring, two places to
+test): use it only for a clear benefit from the right column, not to
+survive UI restarts (the user doesn't need that). Prefer Quickshell
+built-ins over reimplementing them in Rust. QML may read small files on a
+`Timer` (one singleton for all bars, `FileView` loads off the GUI thread)
+and own a user-started process (a recording); it must not keep helper
+processes for data that the backend already has. Starting a desktop app
+(e.g. a settings app) is fine from QML: `services/AppLauncher`
+(`Quickshell.execDetached`, first installed of a candidate list). Rust must
+not make layout decisions.
 
 ## Protocol (`src/protocol.rs` ↔ `qml/services/Backend.qml`)
 
@@ -138,8 +144,9 @@ make layout decisions.
   its name in `PanelState.names`, a component in `PanelHost.components`, the
   trigger button in the bar's `PanelHost.buttons`; optional `inspect()` on the
   content (with `targets` for e2e clicks) shows up in `ui inspect`.
-- No `Timer`-based polling for data. Timers are for UI mechanics only
-  (debounce, animation, popup timeouts).
+- Timers are for UI mechanics (debounce, animation, popup timeouts) and
+  for sampling small files where nothing notifies (the system monitor's
+  one 1 s sampler); never one per bar/monitor.
 - Layer surfaces: set `WlrLayershell.namespace` statically (it cannot change
   after the surface is created). Existing namespace contract: `hf-shell-bar`
   (Niri blur rules depend on it; bar and panels). `hf-shell-scrim` is the
@@ -226,6 +233,14 @@ Use the lowest layer that can express the behaviour:
   counts down.
 - Brightness: `HF_SHELL_BACKLIGHT_DIR=$work/backlight`; add a device
   complete (build it aside, `mv` it in), as sysfs does.
+- System monitor: `HF_SHELL_PROC_DIR` / `HF_SHELL_SYS_DIR` point at fake
+  `/proc` and `/sys` trees in `$work`; `put FILE CONTENT` rewrites a file
+  atomically (FileView must never read a half-written one).
+- Screen toolkit: the real `scripts/screen-toolkit` with the fakes from
+  `tests/e2e/fake-tools/` (grim, slurp, satty, notify-send, a Python
+  wf-recorder that exits on SIGINT, `niri msg -j` answered by fake-niri.py)
+  on the shell's PATH only (the checks need the real grim); they log to
+  `$out/tools.log`.
 - Audio: `pipewire_start` runs a private PipeWire + WirePlumber
   (`fixtures/pipewire`: null sinks/sources) before the UI restart; device
   profiles come from fake `pw-dump`/`pw-cli` on `$PATH`

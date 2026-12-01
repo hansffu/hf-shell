@@ -229,5 +229,29 @@
     ]
    }
   }
- ]
+ ],
+ "outputs": {
+  "HEADLESS-1": {
+   "name": "HEADLESS-1",
+   "logical": {
+    "x": 0,
+    "y": 0,
+    "width": 1280,
+    "height": 720,
+    "scale": 1.0,
+    "transform": "Normal"
+   }
+  },
+  "HEADLESS-2": {
+   "name": "HEADLESS-2",
+   "logical": {
+    "x": 1280,
+    "y": 0,
+    "width": 1280,
+    "height": 720,
+    "scale": 1.0,
+    "transform": "Normal"
+   }
+  }
+ }
 }

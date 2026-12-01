@@ -180,13 +180,50 @@ chmod +x "$work/bin/gnome-control-center"
 # PipeWire device profiles come from (fake) pw-dump, empty until the audio
 # section; PipeWire itself appears before the UI restart.
 pw_fakes_install
+# System monitor: fake /proc and /sys roots (HF_SHELL_PROC_DIR/_SYS_DIR). A
+# CPU sensor (k10temp) and an NVMe one that must not count.
+put() { printf '%s\n' "$2" >"$1.tmp" && mv "$1.tmp" "$1"; } # file content: atomic, as /proc reads are
+sysmon_proc=$work/proc
+sysmon_sys=$work/sys
+mkdir -p "$sysmon_proc" "$sysmon_sys/class/hwmon/hwmon0" "$sysmon_sys/class/hwmon/hwmon1" "$sysmon_sys/class/thermal"
+put "$sysmon_proc/stat" 'cpu  100 0 100 800 0 0 0 0 0 0'
+put "$sysmon_proc/meminfo" "$(printf 'MemTotal:       16000000 kB\nMemFree:         1000000 kB\nMemAvailable:   12000000 kB')"
+put "$sysmon_proc/loadavg" '0.52 0.41 0.30 2/345 12345'
+put "$sysmon_proc/uptime" '93784.12 180000.00'
+put "$sysmon_sys/class/hwmon/hwmon0/name" k10temp
+put "$sysmon_sys/class/hwmon/hwmon0/temp1_label" Tctl
+put "$sysmon_sys/class/hwmon/hwmon0/temp1_input" 45000
+put "$sysmon_sys/class/hwmon/hwmon1/name" nvme
+put "$sysmon_sys/class/hwmon/hwmon1/temp1_label" Composite
+put "$sysmon_sys/class/hwmon/hwmon1/temp1_input" 80000
+export HF_SHELL_PROC_DIR=$sysmon_proc HF_SHELL_SYS_DIR=$sysmon_sys
+# Screen toolkit: the real script with fake capture tools and a fake
+# `niri msg` (asks the fake niri) on the shell's PATH only (the checks use
+# the real grim); they log to tools.log.
+export HF_E2E_TOOLS_LOG=$out/tools.log
+mkdir -p "$work/fakebin"
+for tool in "$e2e_dir"/fake-tools/*; do
+  name=$(basename "$tool" .py)
+  if [ "$name" = "$(basename "$tool")" ]; then
+    cp "$tool" "$work/fakebin/$name"
+  else
+    printf '#!/bin/sh\nexec python3 %s "$@"\n' "$tool" >"$work/fakebin/$name"
+    chmod +x "$work/fakebin/$name"
+  fi
+done
 # A fake /sys/class/backlight, empty until the OSD section.
 backlight=$work/backlight
 mkdir -p "$backlight"
 export HF_SHELL_BACKLIGHT_DIR=$backlight
-e2e_start_shell || true
+PATH=$work/fakebin:$PATH e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
+click_target_in() { # jq path to a {x, y} target inside panelContent
+  local xy
+  xy=$(hf --json ui inspect | jq -r ".panelContent | $1 | \"\\(.x) \\(.y)\"") || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
 check "UI connects to the backend" ui_connected
 check "ui ping reaches QML and sees HEADLESS-1" ping_sees_output
 # 0.7 * 21242b + 0.3 * 5b4a8a = 322f47: the bar blends with what is behind it.
@@ -542,9 +579,17 @@ ap ap4 CafeGuest 02:00:00:00:00:04 2412 45 0 >/dev/null || true
 ap ap5 Printer-Direct 02:00:00:00:00:05 2412 20 $wpa2 >/dev/null || true
 ap ap6 Office 02:00:00:00:00:06 2412 30 $eap >/dev/null || true
 
+# A UI that goes away mid-recording takes the recording with it: Quickshell
+# doesn't kill a Process's children then; the script watches its stdin.
+hf panel open screen >/dev/null || true
+check "(a screen recording runs before the UI restart)" wait_for 5 ui_field_is '.panel.name == "screen" and .panelWindow.settled' true
+click_target_in .targets.start || true
+check "...(recording)" wait_for 5 ui_field_is '.bars[0].buttons.captureStop.visible' true
 old_ui=$(ui_pid) || true
-{ [ -n "$old_ui" ] && kill "$old_ui"; } 2>/dev/null || true
+# SIGKILL: Quickshell can't clean up (its Process destructor doesn't run).
+{ [ -n "$old_ui" ] && kill -KILL "$old_ui"; } 2>/dev/null || true
 check "killed UI process exits" wait_for 5 sh -c "! kill -0 ${old_ui:-0}"
+check "...and its recording stops" wait_for 5 grep -q '^wf-recorder stopped by SIGINT' "$out/tools.log"
 check "backend restarts the UI" wait_for 15 ui_connected
 check "restarted UI gets niri state from the backend" wait_for 10 ui_field_is '.bars[0].apps | length' 5
 check "restarted UI draws the bar" wait_for 10 bar_pixel_is 305020
@@ -658,12 +703,6 @@ check "...device dropdown: sinks by name, the default selected" ui_field_is '.pa
 check "...profile dropdown (device 9001): available profiles by priority, the active one selected" ui_field_is '.panelContent.output.profile | "\(.options | join(","))|\(.text)"' 'Analog Stereo Duplex,Analog Stereo Output,Off|Analog Stereo Output'
 check "...slider at the volume" ui_field_is .panelContent.output.slider.value 40
 snapshot 12c-sound-panel "$net_crop"
-click_target_in() { # jq path to a {x, y} target inside panelContent
-  local xy
-  xy=$(hf --json ui inspect | jq -r ".panelContent | $1 | \"\\(.x) \\(.y)\"") || return 1
-  # shellcheck disable=SC2086 # "x y"
-  click $xy
-}
 click_target_in .output.targets.mute || true
 check "mute: the output mutes" wait_for 5 ui_field_is '.panelContent.output | "\(.muted)|\(.icon)"' 'true|audio-volume-muted-symbolic'
 check "...OSD: Muted, empty level" wait_for 5 ui_field_is '.osd | "\(.label)|\(.icon)|\(.percent)"' 'Muted|audio-volume-muted-symbolic|0'
@@ -890,6 +929,82 @@ check "a new backlight device is found (the first with a maximum)" wait_for 5 sh
 check "...its first reading shows no OSD" ui_field_is .osd null
 echo 70 >"$backlight/hf_panel/brightness"
 check "a brightness change shows the OSD" wait_for 5 ui_field_is '.osd | "\(.kind)|\(.label)|\(.percent)"' 'brightness|Brightness 70%|70'
+
+# --- System monitor (fake /proc and /sys) ------------------------------------
+bar_button_xy() { hf --json ui inspect | jq -r ".bars[0].buttons.$1 | \"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)\""; }
+check "bottom group: screen toolkit, then the system monitor, above network" ui_field_is '.bars[0].buttons | .screen.y < .sysmon.y and .sysmon.y < .network.y' true
+sysmon_icons=$(hf --json ui inspect | jq -c '.bars[0].buttons.sysmon | [.cpu, .iconX]') || true
+check "system monitor: memory used and the CPU sensor only (not the hotter NVMe one)" ui_field_is '.bars[0].buttons.sysmon | "\(.memory)|\(.temp)|\(.danger | join(","))"' '25%|45°|'
+put "$sysmon_proc/stat" 'cpu  1000 0 100 900 0 0 0 0 0 0'
+put "$sysmon_proc/meminfo" "$(printf 'MemTotal:       16000000 kB\nMemFree:          500000 kB\nMemAvailable:    2000000 kB')"
+put "$sysmon_sys/class/hwmon/hwmon0/temp1_input" 75000
+check "...CPU from /proc/stat deltas; over the thresholds every row turns danger" wait_for 5 ui_field_is '.bars[0].buttons.sysmon | "\(.cpu)|\(.memory)|\(.temp)|\(.danger | join(","))"' '90%|88%|75°|cpu,memory,temp'
+check "...the icons stay put when a value gains a digit (${sysmon_icons%%,[*})" ui_field_is '.bars[0].buttons.sysmon.iconX | tostring' "$(jq -c '.[1]' <<<"$sysmon_icons")"
+# shellcheck disable=SC2046 # "x y"
+click $(bar_button_xy sysmon) || true
+check "click opens the system monitor panel" wait_for 5 ui_field_is '.panelContent | "\(.cpu)|\(.load)|\(.temp)|\(.memory)|\(.used)|\(.available)|\(.processes)|\(.uptime)"' '90%|0.52 0.41 0.30|75°|88% of 15.3 GiB|13.4 GiB|1.9 GiB|345|1d 2h'
+check "...its graphs plot the shared history" ui_field_is '.panelContent.history | .cpu >= 3 and .memory >= 3 and .temp >= 3' true
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 15b-system-monitor-panel "$net_crop"
+hf panel close >/dev/null || true
+
+# --- Screen toolkit (real script, fake tools, fake niri) ---------------------
+# A window in the view of HEADLESS-1's workspace, active there.
+niri_event '{"WindowOpenedOrChanged":{"window":{"id":120,"title":"Editor","app_id":"hf-test-app","pid":null,"workspace_id":1,"is_focused":true,"is_floating":false,"is_urgent":false,"focus_timestamp":null,"layout":{"pos_in_scrolling_layout":[1,1],"tile_size":[404.0,304.0],"window_size":[400,300],"tile_pos_in_workspace_view":[100.0,50.0],"window_offset_in_tile":[2.0,2.0]}}}}'
+niri_event '{"WorkspaceActiveWindowChanged":{"workspace_id":1,"active_window_id":120}}'
+open_screen_toolkit() {
+  # shellcheck disable=SC2046 # "x y"
+  click $(bar_button_xy screen) && wait_for 5 ui_field_is '.panel.name == "screen" and .panelWindow.settled' true
+}
+check "click opens the screen toolkit panel" open_screen_toolkit
+snapshot 15c-screen-toolkit-panel "$net_crop"
+click_target_in .targets.annotate || true
+check "Annotate: closes the panel, the OSD says what to do" wait_for 5 ui_field_is '"\(.panel)|\(.osd.label)"' 'null|Select screenshot region'
+check "...the selected region is captured and opened in satty" wait_for 5 grep -q '^satty --filename' "$out/tools.log"
+check "...(that region)" grep -q '^grim -g 10,20 300x200 ' "$out/tools.log"
+check "...(panel again)" open_screen_toolkit
+click_target_in .targets.window || true
+# Real niri gives no position for tiled windows (tile_pos_in_workspace_view
+# is null): niri screenshots the window itself.
+check "Window: niri screenshots the focused window (the panel has given focus back)" wait_for 5 grep -q "^niri screenshot-window --id 120 --write-to-disk true --path $XDG_RUNTIME_DIR/hf-shell-screen-toolkit/annotate-[0-9]*\.png$" "$out/tools.log"
+check "...and it opens in satty" wait_for 5 sh -c "[ \$(grep -c '^satty --filename' '$out/tools.log') = 2 ]"
+check "...(panel again)" open_screen_toolkit
+check "capture areas: Region and Full (niri gives no rectangle for a tiled window)" ui_field_is '.panelContent.targets.scope | keys | join(",")' 'fullscreen,region'
+click_target_in .targets.scope.fullscreen || true
+check "capture area: Full" wait_for 5 ui_field_is .panelContent.capture.scope fullscreen
+click_target_in .targets.start || true
+check "Start: the recorder runs (MP4 of this output into ~/Videos)" wait_for 5 grep -q "^wf-recorder -o HEADLESS-1 -f $HOME/Videos/screen-recording-.*\.mp4" "$out/tools.log"
+check "...the stop button appears" wait_for 5 ui_field_is '.bars[0].buttons.captureStop | .visible and (.tooltip | test("^Stop recording \\(0:0[0-9]\\)$"))' true
+snapshot 15d-recording
+# shellcheck disable=SC2046 # "x y"
+click $(bar_button_xy captureStop) || true
+check "Stop: the recorder gets SIGINT, the button goes" wait_for 5 ui_field_is '.bars[0].buttons.captureStop.visible' false
+check "...(SIGINT)" sh -c "[ \"\$(grep -c '^wf-recorder stopped by SIGINT' '$out/tools.log')\" = 2 ]"
+check "...and the file is announced" wait_for 5 sh -c "[ \"\$(grep -c '^notify-send Screen Toolkit Recording saved' '$out/tools.log')\" = 2 ]"
+# The caller (the UI) going away while the region picker is open cancels
+# the picker; no recorder starts. The script directly, its stdin a pipe
+# from a stand-in caller.
+picker_case() {
+  local fifo=$work/caller.fifo pid slurps recorders
+  slurps=$(grep -c '^slurp ' "$out/tools.log")
+  recorders=$(grep -c '^wf-recorder -' "$out/tools.log")
+  mkfifo "$fifo"
+  HF_E2E_SLURP_HOLD=1 PATH=$work/fakebin:$PATH "$e2e_repo/scripts/screen-toolkit" record mp4 region <"$fifo" >/dev/null 2>&1 &
+  pid=$!
+  exec 7>"$fifo"
+  wait_for 5 sh -c "[ \$(grep -c '^slurp ' '$out/tools.log') -gt $slurps ]" || { exec 7>&-; return 1; }
+  exec 7>&- # the caller goes away
+  wait_for 5 grep -q '^slurp cancelled' "$out/tools.log" || return 1
+  wait_for 5 sh -c "! kill -0 $pid 2>/dev/null" || return 1
+  [ "$(grep -c '^wf-recorder -' "$out/tools.log")" = "$recorders" ]
+}
+check "closing the caller's pipe cancels an open region picker, no recording" picker_case
+check "...(panel again)" open_screen_toolkit
+click_target_in .targets.pinRegion || true
+check "Pin region: a pinned window shows the captured image" wait_for 5 ui_field_is '.screenToolkit.pins | length == 1 and (.[0].title | test("^Pinned: pin-.*\\.png$")) and .[0].loaded and .[0].output == "HEADLESS-1"' true
+snapshot 15e-pinned-image "$(awk -v s="$snap_scale" -v w="$logical_width" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+0", w * s, h * s }')"
+swaymsg -q '[title="^Pinned: "] kill' || true
+check "...closing it removes it" wait_for 5 ui_field_is '.screenToolkit.pins | length' 0
 
 # --- Settings (primary output override, persisted by the backend) ----------
 settings_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.settings | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }

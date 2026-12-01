@@ -1,0 +1,2 @@
+#!/bin/sh
+echo "notify-send $*" >>"$HF_E2E_TOOLS_LOG"

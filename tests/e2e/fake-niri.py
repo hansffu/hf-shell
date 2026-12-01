@@ -6,6 +6,8 @@ Usage: fake-niri.py SOCKET STATE.json CONTROL-FIFO ACTION-LOG
   state (WorkspacesChanged, WindowsChanged), then every later event.
 - Lines written to CONTROL-FIFO are niri events (JSON). Each is applied to
   the fake's own state and broadcast, so reconnecting clients see it too.
+- `"Workspaces"`, `"Windows"`, `"Outputs"` and `"FocusedWindow"` are answered from the fake's
+  state (outputs: the state file's "outputs"), as `niri msg -j` needs.
 - Action requests are answered `{"Ok":"Handled"}`, appended to ACTION-LOG,
   and applied the way niri would (FocusWorkspace, FocusWindow), emitting the
   resulting events. That makes clicks in the UI round-trip visibly.
@@ -25,6 +27,7 @@ with open(state_path) as f:
     initial = json.load(f)
 workspaces = {ws["id"]: ws for ws in initial["workspaces"]}
 windows = {win["id"]: win for win in initial["windows"]}
+outputs = initial.get("outputs", {})
 streams = []
 lock = threading.Lock()
 
@@ -60,6 +63,9 @@ def apply(event):
     elif name == "WindowFocusChanged":
         for win in windows.values():
             win["is_focused"] = win["id"] == body["id"]
+    elif name == "WorkspaceActiveWindowChanged":
+        if body["workspace_id"] in workspaces:
+            workspaces[body["workspace_id"]]["active_window_id"] = body["active_window_id"]
 
 
 def emit(event):
@@ -96,6 +102,18 @@ def serve_client(conn):
         conn.close()
         return
     request = json.loads(line)
+    with lock:
+        queries = {
+            "Workspaces": lambda: list(workspaces.values()),
+            "Windows": lambda: list(windows.values()),
+            "Outputs": lambda: outputs,
+            "FocusedWindow": lambda: next((w for w in windows.values() if w.get("is_focused")), None),
+        }
+        if isinstance(request, str) and request in queries:
+            reply = {"Ok": {request: queries[request]()}}
+            conn.sendall((json.dumps(reply) + "\n").encode())
+            conn.close()
+            return
     conn.sendall(b'{"Ok":"Handled"}\n')
     with lock:
         if request == "EventStream":

@@ -176,6 +176,22 @@ PanelWindow {
             spacing: 4
             visible: bar.bottomGroupShown
 
+            ScreenToolkitButton {
+                id: screenButton
+
+                output: bar.modelData?.name ?? ""
+            }
+
+            CaptureStopButton {
+                id: captureStopButton
+            }
+
+            SystemMonitorButton {
+                id: sysmonButton
+
+                output: bar.modelData?.name ?? ""
+            }
+
             NetworkButton {
                 id: networkButton
 
@@ -220,6 +236,9 @@ PanelWindow {
                 sound: soundButton.inspect(),
                 power: powerButton.inspect(),
                 settings: settingsButton.inspect(),
+                screen: screenButton.inspect(),
+                captureStop: captureStopButton.inspect(),
+                sysmon: sysmonButton.inspect(),
                 tray: tray.inspect()
             }),
         layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
@@ -243,6 +262,8 @@ PanelWindow {
                 bluetooth: bluetoothButton,
                 sound: soundButton,
                 settings: settingsButton,
+                screen: screenButton,
+                sysmon: sysmonButton,
                 tray: tray.buttonFor(TrayMenu.item)
             })
     }

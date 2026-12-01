@@ -14,7 +14,7 @@ Singleton {
     // registered only when HF_SHELL_E2E_KIT_PANEL names its content file.
     readonly property string kitFixture: Quickshell.env("HF_SHELL_E2E_KIT_PANEL") ?? ""
     // Panels that exist; PanelHost maps each name to its content component.
-    readonly property var names: ["clock", "notifications", "bluetooth", "network", "sound", "settings", "tray"].concat(kitFixture ? ["kit"] : [])
+    readonly property var names: ["clock", "notifications", "bluetooth", "network", "sound", "settings", "tray", "sysmon", "screen"].concat(kitFixture ? ["kit"] : [])
 
     property var current: null
     property int lastGen: 0
