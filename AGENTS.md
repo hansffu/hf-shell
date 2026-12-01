@@ -188,17 +188,23 @@ Use the lowest layer that can express the behaviour:
   Prefer `ui inspect` for state and pixels only for what QML can't report
   (colour actually on screen, blending).
 - Input: headless sway has no input devices. `key Escape` (wtype) and
-  `click [--right] [--output OUT] X Y` (logical coordinates; wayvnc + `vnc-click.py`,
-  because one-shot virtual pointers like wlrctl's vanish before clients bind
-  them). Get click positions from `ui inspect` (`panelContent.targets`), not
-  hard-coded layout guesses.
+  `click [--right] [--output OUT] X Y` (logical coordinates). The pointer is
+  wayvnc plus one `vnc-click.py` bridge per output, connected for the whole
+  run (one-shot virtual pointers like wlrctl's vanish before clients bind
+  them); each action returns once delivered, then the pointer parks in the
+  output's bottom-right corner so nothing stays hovered. A bridge that fails
+  or doesn't answer within 5 s is a failed check and ends input on that
+  output. Start the first action on an output in the scenario's shell, not
+  inside `$(...)`. Get click positions from `ui inspect`
+  (`panelContent.targets`), not hard-coded layout guesses.
 - Niri: the scenario runs `tests/e2e/fake-niri.py` on
   `$XDG_RUNTIME_DIR/niri.wayland-1.e2e.sock` with `fixtures/niri-state.json`.
   `niri_event JSON` emits an event; `niri_got_action JQ` checks the action
   log (clicks round-trip: the fake applies focus actions and emits the
   resulting events). Desktop entries/icons come only from `fixtures/data`
   (`XDG_DATA_DIRS`), with `HF_SHELL_ICON_THEME=HfTest`.
-- Hover: `hover X Y SECONDS` (background; sets `hover_pid`) for tooltips.
+- Hover: `hover X Y` for tooltips; the pointer stays there until `unhover`
+  or the next click.
 - System D-Bus services: the scenario runs a private system bus
   (`e2e_start_system_bus`, `DBUS_SYSTEM_BUS_ADDRESS`) and python-dbusmock
   templates on it, driven by small helpers (`tests/e2e/nm-mock.py` for
@@ -215,7 +221,9 @@ Use the lowest layer that can express the behaviour:
   [REPLACES]` (gdbus on the private session bus; prints the id);
   `notify_monitor_start` logs the server's signals, `notify_signal_seen
   MEMBER ID [ARG]` checks them. Popup countdowns keep the screen changing:
-  wait for `.notifications.settled` and use `frame_shot`, not `snapshot`.
+  wait for `.notifications.settled` and use `frame_shot` for the popups, and
+  `snap_settle=crop snapshot …` for anything else captured while a popup
+  counts down.
 - Brightness: `HF_SHELL_BACKLIGHT_DIR=$work/backlight`; add a device
   complete (build it aside, `mv` it in), as sysfs does.
 - Audio: `pipewire_start` runs a private PipeWire + WirePlumber
@@ -228,17 +236,22 @@ Use the lowest layer that can express the behaviour:
   (`swaymsg`); snapshots capture HEADLESS-1 (`snap_output=HEADLESS-2 snapshot …`
   for the other one, with an explicit crop).
 - Use `wait_for`, never bare `sleep`. One shell session per run; keep the
-  whole run (build included) under ~60 s. `HF_E2E_TIMING=FILE` logs each
+  whole run (build included) under ~40 s. `HF_E2E_TIMING=FILE` logs each
   check's end time and duration to find slow steps.
-- Don't overtest: e2e covers what the user sees and the main paths of each
-  feature (one check per behaviour, not every edge case or race). Edge cases
-  and ordering rules belong in Rust unit tests or are left out. A widget built
-  from existing blocks doesn't re-test the blocks.
+- Don't overtest: this is a personal shell, not a product. E2e covers what
+  the user sees and the main paths of each feature: one check per behaviour,
+  plus each integration path (CLI → UI, backend → UI, UI → niri / D-Bus /
+  PipeWire) and the lifecycle (UI restart, shutdown). Leave out edge cases
+  that don't happen on the user's setup (outputs of 1440p-class and up, scale
+  1–2: no tiny outputs or overflow layouts), formatting variants (tooltip
+  wording per state), animation internals beyond "the shape stays valid",
+  races, and re-tests of shared blocks. Rules that need testing belong in
+  Rust unit tests.
 - Definition of done: `cargo test`, `cargo clippy --all-targets`,
   `cargo fmt`, `shellcheck -x tests/e2e/*.sh`, `tests/e2e/headless.sh` all green; for UI changes the affected scenario
-  snapshots inspected (below); `TODO.org` updated. Run `--scale 2` only
-  for a brand-new primitive (a new widget or panel mechanism), not for
-  panels and buttons composed of existing ones.
+  snapshots inspected (below); `TODO.org` updated. No HiDPI runs: `--scale`
+  is for looking at a new, very custom element at other scales while
+  developing it, without assertions guaranteed to pass there.
 
 ### Scenarios and visual inspection
 
@@ -258,11 +271,13 @@ check "bar hide removes the bar" wait_for 5 bar_pixel_is "$wallpaper"
 snapshot 04-bar-hidden
 ```
 
-`snapshot NAME` waits until the screen has stopped changing (frames and
-animations land after the state change), then writes `NAME.png` (full output)
-and `NAME-detail.png` (zoomed bar crop) to `.shots/e2e/`. Each run also writes
-`overview.png` (all detail crops side by side) and moves the previous run to
-`.shots/e2e-prev/`, so every step can be compared before/after a change.
+`snapshot NAME [CROP]` waits until the output has stopped changing for 100 ms
+(frames and animations land after the state change; `snap_settle=crop`: only
+the crop) and keeps that capture as `NAME.png` (full output) and
+`NAME-detail.png` (zoomed crop, default the bar) in `.shots/e2e/`; the images
+are written at the end of the run, with `overview.png` (all detail crops side
+by side). The previous run moves to `.shots/e2e-prev/`, so every step can be
+compared before/after a change.
 
 Workflow for a change that affects what is drawn:
 
@@ -278,9 +293,7 @@ Workflow for a change that affects what is drawn:
    what you see versus the intent: alignment, clipping, spacing, contrast,
    translucency over the wallpaper, state colours. Measure exact colours when
    they matter: `magick .shots/e2e/NN-x.png -format '%[hex:p{X,Y}]' info:`.
-5. **HiDPI** (new primitives only): `tests/e2e/headless.sh --scale 2` (snapshots in `.shots/e2e-scale2/`); try
-   `1.5` for fractional scaling when layout changes.
-6. **Report what you saw.** Anything wrong becomes a failing check before it
+5. **Report what you saw.** Anything wrong becomes a failing check before it
    is fixed (that is how the opaque-surface and stale-frame bugs were caught).
 
 `tests/e2e/shot.sh` is for ad-hoc exploration only (try a palette with
@@ -302,7 +315,7 @@ nix develop                 # cargo, clippy, rustfmt, rust-analyzer, quickshell,
 cargo test && cargo clippy --all-targets && cargo fmt
 shellcheck -x tests/e2e/*.sh
 tests/e2e/headless.sh       # headless e2e scenario + snapshots in .shots/e2e (builds ./ first)
-tests/e2e/headless.sh --scale 2   # same at HiDPI -> .shots/e2e-scale2
+tests/e2e/headless.sh --scale 1.6 # look at a new custom element scaled -> .shots/e2e-scale1.6
 hf-shell ui inspect         # what the running UI holds/renders (JSON)
 cargo run                   # backend + UI from ./qml with QML hot reload (needs a display)
 HF_SHELL_LOG=debug cargo run

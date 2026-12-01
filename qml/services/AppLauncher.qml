@@ -23,11 +23,8 @@ Singleton {
         }
         pending = { candidates: candidates, what: what, callback: callback };
         // Exit code 10 + index of the first installed candidate, 1 for none.
-        // The e2e scenario slows the lookup down (HF_SHELL_E2E_LAUNCH_DELAY,
-        // seconds) so it can finish after the user moved on.
-        const delay = Quickshell.env("HF_SHELL_E2E_LAUNCH_DELAY") ?? "";
         const lookup = 'i=10; for p in "$@"; do command -v "$p" >/dev/null 2>&1 && exit $i; i=$((i + 1)); done; exit 1';
-        finder.command = ["sh", "-c", (/^[0-9.]+$/.test(delay) ? "sleep " + delay + "; " : "") + lookup, "sh"].concat(candidates.map(c => c[0]));
+        finder.command = ["sh", "-c", lookup, "sh"].concat(candidates.map(c => c[0]));
         finder.running = true;
     }
 

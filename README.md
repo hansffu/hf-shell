@@ -223,7 +223,7 @@ End-to-end test (no display needed, works in sandboxed shells):
 nix develop                           # provides sway, wayvnc, Mesa, pinned fonts, …
 tests/e2e/headless.sh                 # builds ./ and tests it in headless sway
 tests/e2e/headless.sh --bin ./result/bin/hf-shell   # test a packaged build instead
-tests/e2e/headless.sh --scale 2       # same scenario at HiDPI
+tests/e2e/headless.sh --scale 1.6     # look at it scaled (visual check, not a test)
 tests/e2e/headless.sh --keep          # keep logs as well
 tests/e2e/shot.sh --config my.toml    # ad-hoc screenshot (exploration)
 ```

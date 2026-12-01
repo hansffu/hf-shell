@@ -508,6 +508,7 @@ pub mod tests {
     #[tokio::test]
     async fn skips_sockets_that_refuse_or_ignore_the_event_stream() {
         let handled = r#"{"Ok":"Handled"}"#;
+        let mut cases = tokio::task::JoinSet::new();
         for (name, reply, close) in [
             (
                 "refusing",
@@ -538,20 +539,27 @@ pub mod tests {
                 false,
             ),
         ] {
-            let dir = tempfile::tempdir().unwrap();
-            let bad = dir.path().join("bad.sock");
-            let _bad = bad_niri(&bad, reply, close);
-            let fake = FakeNiri::start(dir.path().join("niri.wayland-1.5.sock"));
-            let d = Discovery {
-                env_socket: Some(bad),
-                runtime_dir: Some(dir.path().into()),
-                wayland_display: None,
-            };
-            let (path, _stream) = tokio::time::timeout(Duration::from_secs(5), d.connect())
-                .await
-                .unwrap_or_else(|_| panic!("{name}: stalled"))
-                .unwrap_or_else(|| panic!("{name}: no socket"));
-            assert_eq!(path, fake.path, "{name}");
+            // Concurrently: the silent ones each wait out the handshake
+            // timeout.
+            cases.spawn(async move {
+                let dir = tempfile::tempdir().unwrap();
+                let bad = dir.path().join("bad.sock");
+                let _bad = bad_niri(&bad, reply, close);
+                let fake = FakeNiri::start(dir.path().join("niri.wayland-1.5.sock"));
+                let d = Discovery {
+                    env_socket: Some(bad),
+                    runtime_dir: Some(dir.path().into()),
+                    wayland_display: None,
+                };
+                let (path, _stream) = tokio::time::timeout(Duration::from_secs(5), d.connect())
+                    .await
+                    .unwrap_or_else(|_| panic!("{name}: stalled"))
+                    .unwrap_or_else(|| panic!("{name}: no socket"));
+                assert_eq!(path, fake.path, "{name}");
+            });
+        }
+        while let Some(case) = cases.join_next().await {
+            case.unwrap();
         }
     }
 

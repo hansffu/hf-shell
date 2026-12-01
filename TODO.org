@@ -224,7 +224,7 @@ Depends: M1 primary output
 - [X] Popup window (=notifications/Popups.qml=): primary output (moves with it), overlay layer, top-right, exclusion ignore, 1.5rem margin, only while popups or OSD show, input only on the cards; namespace =hf-shell-notifications= (README, AGENTS)
 - [ ] Identical replacement (same replaces-id, nothing changed) emits no property change in Quickshell 0.3: no re-popup, no move to top
 - [ ] Image data (image-data hint): Quickshell's qsimage URL dies with the object, so a centre card first drawn after the notification closed falls back to the app icon; a replacement with new image data may keep the same URL (no imageChanged), so the snapshot keeps the old picture. hintsChanged is not watched on purpose (progress-only updates would re-pop as unread)
-- [ ] Malformed entities in bodies stay literal (&#1114112;, &#12ab;); e2e covers it
+- [ ] Malformed entities in bodies stay literal (&#1114112;, &#12ab;); no longer e2e-tested (edge case, dropped in the test-speed pass)
 - [ ] =transient= hint not honoured (transient notifications are kept in the history); hints-only changes (e.g. progress value) ignored
 - [ ] Idle pause (IdleMonitor) and its niri support: manual check (user)
 - [ ] Manual check (user): blueman-applet (and other apps) no longer show their own popups; real notify-send/Slack/Firefox with actions and images
@@ -334,7 +334,16 @@ Depends: M1 panel framework
 - [ ] Rust unit tests for every ported rule (sorting, thresholds, parsing)
 - [ ] Integration test: backend + fake UI client over the socket (exists for ping, primary output, niri with a fake niri socket; extend per service)
 - [ ] =qmllint= in =nix flake check= (needs Quickshell type info + =qs.*= import resolution, e.g. via Quickshell's generated =.qmlls.ini=/vfs)
-- [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md; e2e budget ~60 s with the build, main paths only (no edge-case/race coverage), =--scale 2= only for new primitives; =HF_E2E_TIMING= finds slow checks
+- [X] Testing strategy (TDD, layers, visual inspection) in AGENTS.md; e2e budget ~40 s with the build, main paths only (no edge-case/race coverage); =HF_E2E_TIMING= finds slow checks
+- [X] Test-speed pass (before M5): e2e 74 s -> ~36 s with the build, 456 -> 295 checks; =cargo test= 2.4 -> 1.0 s
+  - [X] Pointer: one =vnc-click.py= bridge per output for the whole run (fifo commands, acknowledged; a failure or 5 s timeout is a failed check and ends input on that output); parks after each action; =hover X Y= / =unhover=. Click 0.33 -> 0.13 s (20/10/10 ms press gaps lost wheel steps and clicks: kept 50/30/30)
+  - [X] Snapshots: the settled capture is the snapshot (no second grab); images, details and the overview written in parallel at the end; =snap_settle=crop= for captures next to counting-down popups
+  - [X] The low popup is posted before the tray steps, so its 6 s expiry is mostly over when checked
+  - [X] Dropped as edge cases for a personal shell (user): compact 800x300 output layouts (overflow, scrolling, bottom group giving way, full-height panel), odd icon ids/paths, niri exit/reconnect (Rust-tested), non-closing auto-close events and pill/app delegate serials, invalid config fallback (Rust-tested), animation internals (growth, blob amounts, rapid reopen, frame shots; kept: one morph shape, every sampled frame valid, in-flight paint), no-PipeWire/no-NM states, NM hardware switch / no settings app / Escape in the password field, BT rfkill / unnamed device / empty list, extra sound dropdown and slider cases, battery tooltip variants, second tray item, malformed notification entities, hover-pause, CLI error edge exits
+  - [X] =--scale= is a visual check for new custom elements only (user: outputs 1440p and up, 2880x1800 at 1.6, 4K scaled); the second e2e output is 1280x720
+  - [X] Removed the e2e-only =HF_SHELL_E2E_LAUNCH_DELAY= hook from =services/AppLauncher.qml= (no check used it)
+  - [X] =niri_ipc= discovery test runs its cases concurrently (2.0 -> 1.0 s)
+- [ ] Unit tests for =panels/PanelGeometry.js= (geometry invariants without compositor pixels; would let the morph checks leave e2e)
 - [X] =tests/e2e/shot.sh= (was =hf-shell-shot=): ad-hoc headless screenshots (exploration; reviews use scenario snapshots)
 - [X] Fix: bar surface was created opaque before the theme arrived, so =background_opacity= never applied (=surfaceFormat.opaque: false=; e2e check added)
 - [X] Headless e2e test: =tests/e2e/headless.sh= (was =hf-shell-e2e=; headless sway + llvmpipe, isolated env, CLI-driven, pixel checks); passes in the Nix build sandbox

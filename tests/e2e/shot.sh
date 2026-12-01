@@ -80,6 +80,7 @@ for cmd in "${cmds[@]}"; do
 done
 
 snapshot "$name" "$crop"
+snapshot_finish
 failed=0
 echo "$snap_dir/$name.png"
 echo "$snap_dir/$name-detail.png"

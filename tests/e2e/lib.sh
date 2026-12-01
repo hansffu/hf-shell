@@ -24,7 +24,6 @@ work=""
 out=""
 sway_pid=""
 hf_pid=""
-vnc_pids=""
 
 # Resolve the binary under test: --bin, or a fresh `cargo build` of the repo.
 e2e_resolve_bin() {
@@ -79,9 +78,6 @@ e2e_setup_env() {
   # Test-only panel "kit" (PanelHost): exercises the panel framework and
   # shared controls without a real consumer. Unset outside e2e.
   export HF_SHELL_E2E_KIT_PANEL=$HF_E2E_FIXTURES/qml/KitPanel.qml
-  # Test-only: desktop-app lookups (services/AppLauncher) take this long, so
-  # a lookup can finish after the user moved on.
-  export HF_SHELL_E2E_LAUNCH_DELAY=0.5
 
   config=$XDG_CONFIG_HOME/hf-shell/config.toml
   # shellcheck disable=SC2034 # not every tool uses it
@@ -91,7 +87,8 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $notify_monitor_pid $niri_pid $nm_pid $bt_pid $upower_pid $sni_pids $pipewire_pids $system_bus_pid $session_bus_pid $sway_pid; do
+  # shellcheck disable=SC2048 # each entry holds space-separated pids
+  for pid in $hf_pid ${pointer_pids[*]} $notify_monitor_pid $niri_pid $nm_pid $bt_pid $upower_pid $sni_pids $pipewire_pids $system_bus_pid $session_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -157,7 +154,10 @@ e2e_add_output() { # WxH scale [wallpaper-colour]
     swaymsg -q output "$extra_output" bg "$3" solid_color
   fi
 }
-e2e_remove_output() { swaymsg -q output "$extra_output" unplug; }
+e2e_remove_output() {
+  pointer_stop "$extra_output"
+  swaymsg -q output "$extra_output" unplug
+}
 
 # Screenshots for visual inspection. Each snapshot writes <dir>/<name>.png
 # (full output) and <dir>/<name>-detail.png (zoomed crop, default: the bar).
@@ -168,16 +168,23 @@ snap_zoom=3
 
 snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
   [ -n "$snap_dir" ] || return 0
-  local name=$1 crop=${2:-} output=${snap_output:-HEADLESS-1}
-  mkdir -p "$snap_dir"
-  if [ -z "$crop" ]; then
-    crop=$(awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }')
-  fi
+  local name=$1 crop=${2:-} output=${snap_output:-HEADLESS-1} raw prev="" cur end=$((SECONDS + 5))
+  mkdir -p "$snap_dir" "$work/snap.raw"
+  [ -n "$crop" ] || crop=$(snap_default_crop)
   # A state change reaches the screen one or more frames later (and
   # animations take longer): wait until the output is unchanged for 100 ms.
-  local prev="" cur end=$((SECONDS + 5))
+  # snap_settle=crop compares only the crop of each capture (for a capture
+  # next to something that keeps changing, e.g. counting-down popups).
+  # The capture that ended the wait is the snapshot: NAME.png and the source
+  # of NAME-detail.png, both written at the end (snapshot_finish).
+  raw=$work/snap.raw/$name
   while :; do
-    cur=$(grim -o "$output" - | md5sum)
+    grim -o "$output" -t ppm "$raw.ppm"
+    if [ "${snap_settle:-output}" = crop ]; then
+      cur=$(magick "$raw.ppm" -crop "$crop" +repage ppm:- | md5sum)
+    else
+      cur=$(md5sum <"$raw.ppm")
+    fi
     [ "$cur" = "$prev" ] && break
     if [ "$SECONDS" -ge "$end" ]; then
       echo "snapshot $name: screen did not settle within 5 s" >&2
@@ -186,38 +193,70 @@ snapshot() { # name [crop-geometry in physical pixels] (output: $snap_output)
     prev=$cur
     sleep 0.1
   done
-  grim -o "$output" "$snap_dir/$name.png"
-  magick "$snap_dir/$name.png" -crop "$crop" +repage -filter point \
-    -resize "$((snap_zoom * 100))%" "$snap_dir/$name-detail.png"
+  snap_details+=("$raw.ppm|$snap_dir/$name-detail.png|$crop|$snap_dir/$name.png")
 }
+snap_default_crop() { # the bar: 64 logical px wide, full height
+  awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }'
+}
+snap_details=() # "source|detail|crop|full png (empty: the source is that png)"
+snap_overview=0 # snapshot_finish also writes overview.png (headless.sh)
 
 # An in-flight frame (e.g. mid-animation): captured at once, without waiting
 # for the screen to settle. Only the raw capture happens here (it must be
-# quick); frame_details makes the detail crops at the end of the run.
-frame_shots=()
+# quick); the detail crop is made at the end (snapshot_finish).
 frame_shot() { # name [crop-geometry in physical pixels]
   [ -n "$snap_dir" ] || return 0
   local name=$1 crop=${2:-} output=${snap_output:-HEADLESS-1}
   mkdir -p "$snap_dir"
-  [ -n "$crop" ] || crop=$(awk -v s="$snap_scale" -v h="${snap_size#*x}" 'BEGIN { printf "%dx%d+0+0", 64 * s, h }')
+  [ -n "$crop" ] || crop=$(snap_default_crop)
   grim -o "$output" "$snap_dir/$name.png"
-  frame_shots+=("$name|$crop")
-}
-frame_details() {
-  local entry
-  for entry in "${frame_shots[@]}"; do
-    magick "$snap_dir/${entry%%|*}.png" -crop "${entry#*|}" +repage -filter point \
-      -resize "$((snap_zoom * 100))%" "$snap_dir/${entry%%|*}-detail.png"
-  done
+  snap_details+=("$snap_dir/$name.png|$snap_dir/$name-detail.png|$crop|")
 }
 
-# All detail crops of a run side by side, in step order: one image to read.
-snapshot_overview() {
-  [ -n "$snap_dir" ] || return 0
-  local details=("$snap_dir"/*-detail.png)
-  [ -e "${details[0]}" ] || return 0
-  magick "${details[@]}" -bordercolor white -border 4 +append \
-    -resize 'x1200>' "$snap_dir/overview.png"
+# At the end: NAME.png and the detail images (zoomed crops) and, with
+# snap_overview=1, overview.png: all detail images side by side in step
+# order (one image to read). Made in parallel from the captures; the
+# overview's tiles are scaled so the tallest detail is 1200 px.
+snapshot_finish() {
+  [ -n "$snap_dir" ] && [ "${#snap_details[@]}" -gt 0 ] || return 0
+  local entry src dst crop png max=0 pids=() failed=0 pid tiles=() tile_dir=$work/snap.tiles tile=()
+  if [ "$snap_overview" = 1 ]; then
+    # The tallest crop (scenario crops are WxH+X+Y) sets the tiles' scale.
+    for entry in "${snap_details[@]}"; do
+      IFS='|' read -r src dst crop png <<<"$entry"
+      [[ $crop =~ ^[0-9]+x([0-9]+) ]] && [ "${BASH_REMATCH[1]}" -gt "$max" ] && max=${BASH_REMATCH[1]}
+    done
+    [ "$max" -gt 0 ] || max=1200
+    mkdir -p "$tile_dir"
+  fi
+  for entry in "${snap_details[@]}"; do
+    IFS='|' read -r src dst crop png <<<"$entry"
+    if [ "$snap_overview" = 1 ]; then
+      tiles+=("$tile_dir/$(basename "$dst")")
+      tile=(-resize "$(awk -v z="$snap_zoom" -v m="$max" 'BEGIN { f = 1200 / (z * m); if (f > 1) f = 1; printf "%.4f", z * f * 100 }')%"
+        -bordercolor white -border 4 -write "${tiles[-1]}")
+    fi
+    {
+      magick "$src" -crop "$crop" +repage \
+        \( +clone -filter point -resize "$((snap_zoom * 100))%" -write "$dst" +delete \) \
+        "${tile[@]}" null: &&
+        { [ -z "$png" ] || magick "$src" "$png"; }
+    } &
+    pids+=("$!")
+  done
+  for pid in "${pids[@]}"; do
+    wait "$pid" || failed=1
+  done
+  if [ "$failed" -eq 0 ] && [ "$snap_overview" = 1 ]; then
+    mapfile -t tiles < <(printf '%s\n' "${tiles[@]}" | sort)
+    magick "${tiles[@]}" +append "$snap_dir/overview.png" || failed=1
+  fi
+  rm -rf "$work/snap.raw" "$tile_dir"
+  snap_details=()
+  if [ "$failed" -ne 0 ]; then
+    echo "snapshot: writing the images failed" >&2
+    return 1
+  fi
 }
 
 # Keep the previous run's snapshots next to the new ones for comparison.
@@ -239,50 +278,114 @@ key() { wtype -s 100 -k "$1"; }
 # key (else that key is lost).
 type_text() { wtype -s 150 -d 30 "$1"; }
 
-vnc_socket() { # output
-  local sock=$work/vnc-$1.sock
-  if [ ! -S "$sock" ]; then
-    wayvnc --unix-socket --output="$1" --socket="$work/vncctl-$1.sock" \
-      "$sock" >"$out/wayvnc-$1.log" 2>&1 &
-    vnc_pids="$vnc_pids $!"
-    wait_for 5 test -S "$sock" || return 1
+# The pointer: per output, wayvnc plus one vnc-click.py "bridge" connected
+# for the whole run (a new VNC client would need its new virtual pointer
+# bound by the clients first, see vnc-click.py). Commands go through a fifo;
+# each waits for the bridge's answer (5 s at most), so a click has happened
+# when it returns. Started on first use, in the scenario's own shell (the
+# fds must outlive the call: never start one inside $(...)).
+declare -A pointer_cmd=() pointer_ack=() pointer_pids=() pointer_dead=()
+pointer_start() { # output
+  local o=$1 sock=$work/vnc-$1.sock size cmd ack
+  if [ "$BASHPID" != "$$" ]; then
+    echo "pointer_start: called in a subshell" >&2
+    return 1
   fi
-  echo "$sock"
+  wayvnc --unix-socket --output="$o" --socket="$work/vncctl-$o.sock" \
+    "$sock" >"$out/wayvnc-$o.log" 2>&1 &
+  pointer_pids[$o]=$!
+  wait_for 5 test -S "$sock" || return 1
+  # Park in the output's bottom-right corner: empty desktop.
+  size=$(swaymsg -t get_outputs | jq -r --arg o "$o" '.[] | select(.name == $o) | "\(.current_mode.width - 10) \(.current_mode.height - 10)"')
+  rm -f "$work/pointer-$o.cmd" "$work/pointer-$o.ack"
+  mkfifo "$work/pointer-$o.cmd" "$work/pointer-$o.ack"
+  # Read-write opens don't block on a fifo, whatever the bridge does.
+  exec {cmd}<>"$work/pointer-$o.cmd" {ack}<>"$work/pointer-$o.ack"
+  pointer_cmd[$o]=$cmd
+  pointer_ack[$o]=$ack
+  # shellcheck disable=SC2086 # "x y"
+  python3 "$HF_E2E_VNC_CLICK" "$sock" "$work/pointer-$o.cmd" "$work/pointer-$o.ack" $size \
+    >>"$out/pointer-$o.log" 2>&1 &
+  pointer_pids[$o]="${pointer_pids[$o]} $!"
+  pointer_send "$o" park
 }
+pointer_stop() { # output
+  local o=$1 cmd ack
+  [ -n "${pointer_cmd[$o]:-}" ] || return 0
+  # KILL: a stalled bridge may be stopped, and the run must not wait for it.
+  # shellcheck disable=SC2086 # pids
+  kill -KILL ${pointer_pids[$o]} 2>/dev/null || true
+  cmd=${pointer_cmd[$o]} ack=${pointer_ack[$o]}
+  exec {cmd}>&- {ack}<&-
+  unset "pointer_cmd[$o]" "pointer_ack[$o]" "pointer_pids[$o]"
+}
+pointer_send() { # output command words... (physical pixels)
+  local o=$1 reply
+  shift
+  if [ -n "${pointer_dead[$o]:-}" ]; then
+    echo "pointer $o: gone after an earlier failure; '$*' not sent" >&2
+    return 1
+  fi
+  if [ -z "${pointer_cmd[$o]:-}" ]; then
+    pointer_start "$o" || { pointer_fail "$o" "could not start"; return 1; }
+  fi
+  # Anything but a prompt "ok" ends this output's bridge for the run: a late
+  # answer must never be taken for the next command's.
+  if ! { echo "$*" >&"${pointer_cmd[$o]}"; } 2>/dev/null; then
+    pointer_fail "$o" "could not send '$*'"
+    return 1
+  fi
+  if ! read -r -t 5 -u "${pointer_ack[$o]}" reply; then
+    pointer_fail "$o" "no answer to '$*' within 5 s"
+    return 1
+  fi
+  if [ "$reply" != ok ]; then
+    pointer_fail "$o" "'$*': $reply"
+    return 1
+  fi
+}
+pointer_fail() { # output message
+  # Counted as a failed check (the scenario's $fail), whatever the caller does.
+  echo "FAIL pointer $1: $2 (see $out/pointer-$1.log); no more input on $1"
+  fail=$((${fail:-0} + 1))
+  pointer_stop "$1"
+  pointer_dead[$1]=1
+}
+# Logical -> physical pixels of the output.
+phys() { for v in "$@"; do awk -v v="$v" -v s="$snap_scale" 'BEGIN { printf "%d ", v * s }'; done; }
 
-# Left-click at logical coordinates on an output (default HEADLESS-1), through
-# a per-output wayvnc instance (see vnc-click.py for why).
+# Click at logical coordinates on an output (default HEADLESS-1).
 click() { # [--right] [--output NAME] x y
-  local output=HEADLESS-1 sock button=()
+  local output=HEADLESS-1 op=click
   if [ "$1" = --right ]; then
-    button=(--right)
+    op=right
     shift
   fi
   if [ "$1" = --output ]; then
     output=$2
     shift 2
   fi
-  sock=$(vnc_socket "$output") || return 1
-  python3 "$HF_E2E_VNC_CLICK" "${button[@]}" "$sock" \
-    "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
-    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
+  # shellcheck disable=SC2046 # two numbers
+  pointer_send "$output" "$op" $(phys "$1" "$2")
 }
 
 # One wheel step (up|down) at logical coordinates on HEADLESS-1.
 scroll_at() { # up|down x y
-  local sock
-  sock=$(vnc_socket HEADLESS-1) || return 1
-  python3 "$HF_E2E_VNC_CLICK" --scroll "$1" "$sock" \
-    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
-    "$(awk -v v="$3" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')"
+  # shellcheck disable=SC2046 # two numbers
+  pointer_send HEADLESS-1 scroll "$1" $(phys "$2" "$3")
 }
 # Press at (x1, y1), move to (x2, y2), release (logical, HEADLESS-1).
 drag() { # x1 y1 x2 y2
-  local sock
-  sock=$(vnc_socket HEADLESS-1) || return 1
   # shellcheck disable=SC2046 # four numbers
-  python3 "$HF_E2E_VNC_CLICK" --drag "$sock" $(for v in "$@"; do awk -v v="$v" -v s="$snap_scale" 'BEGIN { printf "%d ", v * s }'; done)
+  pointer_send HEADLESS-1 drag $(phys "$@")
 }
+# Hover: the pointer stays at logical coordinates on HEADLESS-1 until
+# unhover (or the next click) parks it.
+hover() { # x y
+  # shellcheck disable=SC2046 # two numbers
+  pointer_send HEADLESS-1 move $(phys "$1" "$2")
+}
+unhover() { pointer_send HEADLESS-1 park; }
 
 # --- Fake niri ----------------------------------------------------------------
 # The compositor is sway, so niri's IPC is faked (fake-niri.py): it serves
@@ -435,18 +538,4 @@ e2e_start_shell() {
   "$bin" >"$out/hf-shell.log" 2>&1 &
   hf_pid=$!
   wait_for 20 ui_connected
-}
-
-# Hover at logical coordinates on HEADLESS-1 for SECONDS in the background
-# (the pointer leaves when the VNC client disconnects). Sets hover_pid.
-# shellcheck disable=SC2034 # used by the scenario, not every tool
-hover_pid=""
-hover() { # x y seconds
-  local sock
-  sock=$(vnc_socket HEADLESS-1) || return 1
-  python3 "$HF_E2E_VNC_CLICK" --hover "$3" "$sock" \
-    "$(awk -v v="$1" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" \
-    "$(awk -v v="$2" -v s="$snap_scale" 'BEGIN { printf "%d", v * s }')" &
-  # shellcheck disable=SC2034 # used by the scenario, not every tool
-  hover_pid=$!
 }
