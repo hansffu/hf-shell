@@ -107,8 +107,9 @@ Depends: Niri IPC service, icon lookup
 - [ ] Workspace stack itself can overflow a very short output (e.g. 5 pills at 150 logical px, even with the apps hidden): decide clip/scroll/shrink
 - [ ] App list scrolling has no visual hint (fade/indicator) and no wheel test; scrolling the active window into view is not done
 
-* TODO M3 Core widgets
-** WIP Panel kit (shared panel shape and controls)                       :new:
+* DONE M3 Core widgets
+Done (user, 2026-12-01). Unticked items below are manual checks on real hardware/niri or upstream limits, left for the cut-over (M8).
+** DONE Panel kit (shared panel shape and controls)                       :new:
 Design agreed with the user on a canvas (variants E "corner" + B2 "drawer").
 - [X] Panel shape: one surface with the bar (same colour/opacity, flush, square on the bar side), 16 px outer corners (=Theme.panelRadius=), 28 px concave tails (=Theme.panelTail=) into the bar and, where the panel touches the top/bottom screen edge, into that edge right of the panel. One =QtQuick.Shapes= path in PanelHost; window grows by the tails; input mask = the panel rect
 - [X] Placement: centred on its bar button (on the screen without one), clamped, snapped to an edge when a tail wouldn't fit; =ui inspect= reports =edge= (top/bottom/both/none), content geometry, =settled=
@@ -163,7 +164,7 @@ Depends: M1
 - [X] E2E: python-dbusmock upower template (=tests/e2e/upower-mock.py=, started before the UI restart): no UPower → hidden; levels, tooltips (full, pending charge, rounding), danger background, tooltip popup on the bottommost button stays on screen (12a), battery removed; snapshots 12a/12b
 - [ ] Power profiles (=PowerProfiles=, power-profiles-daemon) were not in AGS; not planned
 - [ ] Manual check on a real laptop battery (user)
-** WIP Network                                                       :preserve:
+** DONE Network                                                       :preserve:
 User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown secured network asks for its password inside the panel (not a secret agent); the settings app is launched from QML (=services/AppLauncher=, no Rust).
 - [X] Skeleton (for panel switching), replaced by the real panel below
 - [X] Decide =Quickshell.Networking= vs Rust: Quickshell (user). Gaps accepted: no VPN/WireGuard, no global networking switch
@@ -178,7 +179,7 @@ User decisions: Quickshell.Networking only (no Rust service, no VPN); an unknown
 - [ ] NetworkManager restart recovery: Quickshell 0.3.2 fixed "networking state breaking after restarting NetworkManager"; with the 0.3.0 contract that is upstream — not tested
 - [ ] Manual check on real NetworkManager (user): list and signal, connect known/open, wrong then right password, disconnect, rfkill/hardware switch, settings app; mock signal ordering may differ from real NM
 - [ ] VPN list and "N VPN" bar label (AGS had them): dropped with Quickshell-only; revisit if wanted (needs NM VPN connections, e.g. a small Rust service)
-** WIP Bluetooth (Quickshell.Bluetooth)                              :preserve:
+** DONE Bluetooth (Quickshell.Bluetooth)                              :preserve:
 - [X] =services/BluetoothStatus= (default adapter, paired devices by alias → name → address, connected count — reactive per device); bar button with active/disabled icon, count label when powered and > 0, AGS tooltips
 - [X] Panel: subtitle (Known devices / Adapter powered off / Adapter unavailable); toolbar count, Power switch (disabled without adapter), manager launcher (first installed of blueman-manager, overskride, blueberry, gnome-control-center bluetooth, systemsettings kcm_bluetooth; =AppLauncher=)
 - [X] Devices: paired only, hidden when powered off; empty states (not available / powered off / no paired devices); row status Connecting…/Disconnecting…/Disconnected/Connected/"Connected, NN% battery"; Connect/Disconnect, one request at a time per row via the device state (Quickshell sets Connecting/Disconnecting synchronously and restores it on a D-Bus error); unnamed devices show their address; rfkill block: switch disabled, "Adapter blocked"/"Bluetooth is blocked (rfkill)", tooltip; connected count 0 while off or blocked
