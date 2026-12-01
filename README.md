@@ -36,9 +36,9 @@ Every other subcommand talks to the running shell:
 
 | Command | Effect |
 | --- | --- |
-| `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, config path |
+| `hf-shell status` | Version, uptime, whether the UI and niri are connected, primary output, backlight device, config path |
 | `hf-shell bar toggle\|show\|hide [--output DP-1]` | Show/hide the bar on all or one output |
-| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `bluetooth`, `network`, `sound`, `settings`); one panel is open at a time |
+| `hf-shell panel open\|toggle NAME [--output DP-1]` | Open/toggle a bar panel (`clock`, `notifications`, `bluetooth`, `network`, `sound`, `settings`); one panel is open at a time |
 | `hf-shell panel close [NAME]` | Close the named panel, or whichever is open |
 | `hf-shell ui ping` | Round-trip to the UI process |
 | `hf-shell ui inspect` | State the UI currently holds and renders (JSON) |
@@ -62,6 +62,44 @@ anywhere outside them; clicking another bar button switches panels.
 If the UI process crashes or is killed (e.g. `pkill quickshell`), the backend
 restarts it with backoff and restores its state; killing `hf-shell` also stops
 the UI.
+
+## Notifications and OSD
+
+hf-shell is the notification server (`org.freedesktop.Notifications`, via
+Quickshell). Popups show at the top right of the primary output, newest
+first (at most five): low urgency for 6 s, normal for 10 s, critical until
+closed; the app's own timeout is ignored. Hovering a popup, or being away
+(no input for 60 s), pauses its countdown. Clicking a card runs the app's
+default action; action buttons run theirs (which closes the notification
+unless the app marked it resident).
+
+The bell button (below the clock) shows the unread count and opens the
+notification centre: unread notifications by urgency, then the history (the
+last 80, kept after their popup or app closed them). The centre also has do
+not disturb (notifications are kept but don't pop up) and "Clear history".
+
+What is kept where:
+
+- A popup that runs out only disappears; the app is not told, so its actions
+  still work from the centre.
+- The popup's close button dismisses it at the app; a centre card's close
+  button also deletes it from the history.
+- Clear history (and the 80-entry limit) closes still-open notifications at
+  the app as *expired* (reason 1) instead of leaving them open unseen.
+- History and do not disturb live in the UI: a UI restart (crash,
+  `pkill quickshell`) loses them, along with the notifications themselves
+  (apps see the server go away). A QML hot reload during development keeps
+  them, as read history without popups.
+- Quickshell 0.3 limits: an app re-sending identical content (same
+  replaces-id, nothing changed) neither re-pops nor moves to the top.
+  Images sent as data (not a file) are only available while the
+  notification is open; the history then shows the app icon.
+
+The OSD shows volume and microphone changes of the default devices (not a
+switch of the default) and screen brightness, above the popups for 1.4 s.
+Brightness follows the first `/sys/class/backlight` device with a maximum,
+via inotify and kernel uevents (a device that appears later is picked up).
+The popup surface's layer namespace is `hf-shell-notifications`.
 
 ## Niri
 
@@ -155,7 +193,7 @@ Find connector names with `niri msg outputs`. If none of the listed outputs is c
 
 The settings panel (gear button) can pick the primary monitor instead; that choice wins while the output is connected and is kept in `$XDG_STATE_HOME/hf-shell/primary-output` ("Automatic" removes it and goes back to the list above).
 
-`hf-shell status` shows the resolved primary output. Panels opened from the CLI without `--output` use it, and so does the tray; notification popups and the OSD will once they are migrated.
+`hf-shell status` shows the resolved primary output. Panels opened from the CLI without `--output` use it, and so do the tray, the notification popups and the OSD (they move when it changes).
 
 ## Environment
 
@@ -168,6 +206,7 @@ The settings panel (gear button) can pick the primary monitor instead; that choi
 | `HF_SHELL_LOG` | Backend log filter, e.g. `debug` or `hf_shell::server=debug` (default `info`) |
 | `HF_SHELL_QML_DIR` | Run QML from this directory instead of the installed copy (development; enables hot reload) |
 | `HF_SHELL_QUICKSHELL` | Quickshell binary to run |
+| `HF_SHELL_BACKLIGHT_DIR` | Backlight class directory for the brightness OSD (default `/sys/class/backlight`; tests) |
 
 ## Development
 

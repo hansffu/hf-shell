@@ -185,6 +185,10 @@ chmod +x "$work/bin/gnome-control-center"
 # PipeWire device profiles come from (fake) pw-dump, empty until the audio
 # section; PipeWire itself appears before the UI restart.
 pw_fakes_install
+# A fake /sys/class/backlight, empty until the OSD section.
+backlight=$work/backlight
+mkdir -p "$backlight"
+export HF_SHELL_BACKLIGHT_DIR=$backlight
 e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
@@ -247,7 +251,7 @@ hover $(app_xy 101) 4 || true
 check "hovering an app shows its title as tooltip" wait_for 5 ui_field_is '.bars[0].apps[0] | "\(.tooltipShown) \(.tooltip)"' 'true Test app'
 check "untitled window's tooltip is its app id" ui_field_is '.bars[0].apps[1].tooltip' unknown.app
 snapshot 04-app-tooltip "$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 220 * s, 160 * s }')"
-kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null || true; wait "$hover_pid" 2>/dev/null || true
 
 # Auto-close: panels close on window opened, window focused and workspace
 # focused, not on title changes, unfocused activation or focus to nothing.
@@ -574,7 +578,7 @@ check "network status not available yet: neutral icon and tooltip" ui_field_is '
 # shellcheck disable=SC2046 # "x y"
 hover $(button_xy network) 2 || true
 check "hovering a bottom button reaches it and sets its tooltip to show" wait_for 5 ui_field_is '.bars[0].buttons.network.tooltipShown' true
-kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null || true; wait "$hover_pid" 2>/dev/null || true
 
 # shellcheck disable=SC2046 # "x y"
 click $(button_xy bluetooth) || true
@@ -851,6 +855,10 @@ check "...bar: icon by volume, percent, tooltip" wait_for 5 ui_field_is '.bars[0
 # shellcheck disable=SC2046 # "x y"
 scroll_at up $(sound_btn_xy) || true
 check "wheel up: +5 %" wait_for 5 ui_field_is .audio.sink.volume 45
+check "...the volume OSD shows it on the primary output" wait_for 5 ui_field_is '"\(.osd.kind)|\(.osd.label)|\(.osd.percent)|\(.notifications.window.output)"' 'volume|Volume 45%|45|HEADLESS-1'
+check "...settled" wait_for 5 ui_field_is .notifications.settled true
+check "...and takes no input (clicks pass through to the app behind)" ui_field_is .notifications.window.inputRects 0
+frame_shot 12g-volume-osd "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 440 * s, 140 * s, (w - 440) * s }')"
 # shellcheck disable=SC2046 # "x y"
 scroll_at down $(sound_btn_xy) || true
 # shellcheck disable=SC2046 # "x y"
@@ -878,6 +886,7 @@ click_target_in() { # jq path to a {x, y} target inside panelContent
 }
 click_target_in .output.targets.mute || true
 check "mute: the output mutes" wait_for 5 ui_field_is '.panelContent.output | "\(.muted)|\(.icon)"' 'true|audio-volume-muted-symbolic'
+check "...OSD: Muted, empty level" wait_for 5 ui_field_is '.osd | "\(.label)|\(.icon)|\(.percent)"' 'Muted|audio-volume-muted-symbolic|0'
 check "...bar: muted icon and tooltip" wait_for 5 ui_field_is '.bars[0].buttons.sound | "\(.icon)|\(.tooltip)"' 'audio-volume-muted-symbolic|Muted 40%'
 click_target_in .output.targets.mute || true
 check "...and unmutes" wait_for 5 ui_field_is .panelContent.output.muted false
@@ -900,9 +909,11 @@ check "Escape closes the dropdown first" wait_for 5 ui_field_is .panelContent.ou
 check "...and leaves the panel open" ui_field_is .panel.name sound
 click_target_in .output.targets.select || true
 check "...(open again)" wait_for 5 ui_field_is .panelContent.output.select.open true
+osd_shown=$(hf --json ui inspect | jq .osdShown) || true
 click_target_in '.output.targets.options[0]' || true
 check "choosing Headphones makes it the default output" wait_for 5 ui_field_is '"\(.audio.sink.label)|\(.panelContent.output.select.text)|\(.panelContent.output.select.open)"' 'Headphones|Headphones|false'
 check "...Headphones has no device: no profile row" ui_field_is .panelContent.output.profile null
+check "...switching the default shows no OSD" ui_field_is .osdShown "$osd_shown"
 click_target_in .output.targets.select || true
 check "...(open again)" wait_for 5 ui_field_is .panelContent.output.select.open true
 click_target_in '.output.targets.options[1]' || true
@@ -1018,7 +1029,7 @@ check "...a click opens nothing" ui_field_is .panel null
 hover $(power_btn '"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"') 3 || true
 check "hovering the indicator shows its tooltip" wait_for 5 ui_field_is .bars[0].buttons.power.tooltipShown true
 snapshot 12a-power-medium "$(awk -v s="$snap_scale" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+%d", 120 * s, 200 * s, (h - 200) * s }')"
-kill "$hover_pid" 2>/dev/null; wait "$hover_pid" 2>/dev/null || true
+kill "$hover_pid" 2>/dev/null || true; wait "$hover_pid" 2>/dev/null || true
 upower set Percentage 15.0 || true
 check "low (<= 20 %): danger level" wait_for 5 ui_field_is '.bars[0].buttons.power | "\(.label)|\(.level)"' '15%|low'
 upower set Percentage 8.0 || true
@@ -1100,6 +1111,93 @@ click_target_in '.targets.entries[0]' || true
 check "...its entries go to that app" wait_for 5 grep -q 'Event 1 "clicked"' "$out/sni-mock-2.log"
 check "...not the first one" sh -c "! grep -q 'Event 1 \"clicked\"' '$out/sni-mock-1.log'"
 
+# --- Notifications (Quickshell.Services.Notifications on the session bus) --
+notify_monitor_start
+popup_field_is() { ui_field_is ".notifications.popups | $1" "$2"; }
+popup_click() { # jq path inside .notifications.popups to a {x, y} target
+  local xy
+  xy=$(hf --json ui inspect | jq -r ".notifications.popups | $1 | \"\\(.x) \\(.y)\"") || return 1
+  # shellcheck disable=SC2086 # "x y"
+  click $xy
+}
+check "no notifications: no popup window" ui_field_is .notifications.window null
+low_id=$(notify_send "HF Low" "Low priority" "quiet" 0) || true
+check "a notification pops up" wait_for 5 popup_field_is 'map(.summary) | join(",")' 'Low priority'
+check "...in its own overlay window on the primary output" ui_field_is '.notifications.window | "\(.output)|\(.layer)|\(.namespace)"' 'HEADLESS-1|overlay|hf-shell-notifications'
+check "...counting down from 6 s (low)" popup_field_is '.[0] | "\(.urgency)|\(.timeout)"' 'low|6000'
+app_icon=$HF_E2E_FIXTURES/data/icons/hicolor/scalable/apps/hf-test-app.svg
+a_id=$(notify_send "HF Test" "<i>Build</i> finished" "<b>All</b> tests &amp; checks &#x2713; passed &#1114112; &#12ab; &constructor;" 1 "['default', 'Open', 'rerun', 'Run again']" "'image-path': <'$app_icon'>") || true
+check "newest first; summary as plain text, body without markup; no button for the default action" wait_for 5 popup_field_is '.[0] | "\(.summary)|\(.body)|\(.actions | join(","))"' '<i>Build</i> finished|All tests & checks ✓ passed &#1114112; &#12ab; &constructor;|Run again'
+check "...an absolute image-path hint loads as a file" wait_for 5 popup_field_is '.[0] | "\(.image | startswith("file:///"))|\(.imageLoaded)"' 'true|true'
+notify_send "HF Test" "Build finished again" "2 runs" 1 "['default', 'Open', 'rerun', 'Run again']" "'image-path': <'$app_icon'>" "$a_id" >/dev/null || true
+check "a replacement updates its popup in place" wait_for 5 popup_field_is 'map("\(.id):\(.summary)") | join(",")' "$a_id:Build finished again,$low_id:Low priority"
+c_id=$(notify_send "HF Alarm" "Disk almost full" "" 2) || true
+check "critical: no countdown" wait_for 5 popup_field_is '.[0] | "\(.id)|\(.urgency)|\(.timeout)"' "$c_id|critical|0"
+check "input only on the cards: one region per popup, not the gaps" ui_field_is '"\(.notifications.window.inputRects)|\(.notifications.popups | length)"' '3|3'
+check "history: newest first, unread" ui_field_is '.notifications | "\(.unread)|\(.records | map(.summary) | join(","))"' '3|Disk almost full,Build finished again,Low priority'
+check "...popups settled" wait_for 5 ui_field_is .notifications.settled true
+frame_shot 14a-notification-popups "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 440 * s, 460 * s, (w - 440) * s }')"
+hover_xy=$(hf --json ui inspect | jq -r --arg id "$a_id" '.notifications.popups[] | select(.id == ($id | tonumber)) | "\(.targets.card.x) \(.targets.card.y)"') || true
+# shellcheck disable=SC2086 # "x y"
+hover $hover_xy 1 || true
+check "hovering a popup pauses its countdown" wait_for 5 popup_field_is ".[] | select(.id == $a_id) | .hovered" true
+before=$(hf --json ui inspect | jq ".notifications.popups[] | select(.id == $a_id) | .remaining") || true
+check "...(hover ends)" wait_for 5 popup_field_is ".[] | select(.id == $a_id) | .hovered" false
+check "...nothing counted while hovered" popup_field_is ".[] | select(.id == $a_id) | ($before - .remaining) < 600" true
+popup_click ".[] | select(.id == $a_id) | .targets.actions[0]" || true
+check "an action button invokes the action at the app" wait_for 5 notify_signal_seen ActionInvoked "$a_id" '"rerun"'
+check "...which closes it (not resident): popup gone, record kept without actions" wait_for 5 ui_field_is ".notifications | \"\(.popups | map(.id) | index($a_id))|\(.records[] | select(.id == $a_id) | \"\(.resolved)|\(.actions | length)\")\"" 'null|true|0'
+d_id=$(notify_send "HF Test" "Click me" "" 1 "['default', 'Open']") || true
+e_id=$(notify_send "HF Test" "Close me" "" 1) || true
+check "...(two more)" wait_for 5 popup_field_is '.[0].id' "$e_id"
+check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
+popup_click ".[] | select(.id == $d_id) | .targets.card" || true
+check "clicking a card invokes its default action" wait_for 5 notify_signal_seen ActionInvoked "$d_id" '"default"'
+popup_click ".[] | select(.id == $e_id) | .targets.close" || true
+check "the close button dismisses it at the app (reason 2)" wait_for 5 notify_signal_seen NotificationClosed "$e_id" 'uint32 2'
+check "...popup gone, record kept and read" wait_for 5 ui_field_is ".notifications | \"\(.popups | map(.id) | index($e_id))|\(.records[] | select(.id == $e_id) | .read)\"" 'null|true'
+
+# Centre: the notification button opens it as a panel.
+notif_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.notifications | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }
+check "notification button below the clock with an unread badge" ui_field_is '.bars[0].buttons | "\(.notifications.y > .clock.y)|\(.notifications.badge)"' 'true|2'
+# shellcheck disable=SC2046 # "x y"
+click $(notif_xy) || true
+check "click opens the centre: unread by urgency, then history" wait_for 5 ui_field_is '.panelContent.sections | map("\(.title):\(.summaries | join("+"))") | join(",")' 'Critical:Disk almost full,Low:Low priority,History:Close me+Click me+Build finished again'
+check "...header actions are named for accessibility" ui_field_is '.panelContent.headerActions | join(",")' 'Do not disturb,Clear history,Close'
+check "...opening marks all read: no badge" wait_for 5 ui_field_is '"\(.notifications.unread)|\(.bars[0].buttons.notifications.badge)"' '0|'
+check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
+snapshot 14b-notification-centre "$net_crop"
+click_target_in .targets.dnd || true
+check "do not disturb on" wait_for 5 ui_field_is '"\(.notifications.dnd)|\(.panelContent.dnd)|\(.bars[0].buttons.notifications.icon)"' 'true|true|notifications-disabled-symbolic'
+q_id=$(notify_send "HF Test" "Quiet please" "" 1) || true
+check "...a notification is kept (unread, in the open centre) but doesn't pop up" wait_for 5 ui_field_is '"\(.panelContent.sections[1].title):\(.panelContent.sections[1].summaries | join("+"))|\(.notifications.unread)|\(.notifications.popups | map(.summary) | index("Quiet please"))"' 'Normal:Quiet please|1|null'
+click_target_in .targets.dnd || true
+check "do not disturb off" wait_for 5 ui_field_is .notifications.dnd false
+click_target_in "$(hf --json ui inspect | jq -r --arg id "$q_id" '.panelContent.targets.cards | to_entries[] | select(.key == $id) | ".targets.cards[\"\(.key)\"]"')" || true
+check "a centre card's close button dismisses it at the app and deletes it" wait_for 5 notify_signal_seen NotificationClosed "$q_id" 'uint32 2'
+check "...gone from the history" wait_for 5 ui_field_is ".notifications.records | map(.id) | index($q_id)" null
+check "the low popup ran out after 6 s: popup gone, record kept, not closed at the app" wait_for 8 ui_field_is ".notifications | \"\(.popups | map(.id) | index($low_id))|\(.records[] | select(.id == $low_id) | .resolved)\"" 'null|false'
+click_target_in .targets.clear || true
+check "clear history: no records, no popups, the empty state" wait_for 5 ui_field_is '"\(.notifications.records | length)|\(.notifications.window)|\(.panelContent.empty)"' '0|null|true'
+check "...live ones are closed at the app as expired (reason 1)" wait_for 5 notify_signal_seen NotificationClosed "$c_id" 'uint32 1'
+click_target_in .targets.close || true
+check "the header's close button closes the centre" wait_for 5 ui_field_is .panel null
+c_id=$(notify_send "HF Alarm" "Disk almost full" "" 2) || true
+check "...(a critical popup again, for the primary output step)" wait_for 5 popup_field_is '.[0].id' "$c_id"
+
+# --- Brightness OSD (backend: fake /sys/class/backlight) -------------------
+check "no backlight device; the volume OSDs went after 1.4 s" ui_field_is .osd null
+# Devices appear complete, as in sysfs: built aside, then moved in.
+mkdir -p "$work/staging/hf_backlight" "$work/staging/hf_panel"
+echo 0 >"$work/staging/hf_backlight/max_brightness"
+echo 100 >"$work/staging/hf_panel/max_brightness"
+echo 50 >"$work/staging/hf_panel/brightness"
+mv "$work/staging/hf_backlight" "$work/staging/hf_panel" "$backlight/"
+check "a new backlight device is found (the first with a maximum)" wait_for 5 sh -c "'$bin' status | grep -qx 'backlight: hf_panel'"
+check "...its first reading shows no OSD" ui_field_is .osd null
+echo 70 >"$backlight/hf_panel/brightness"
+check "a brightness change shows the OSD" wait_for 5 ui_field_is '.osd | "\(.kind)|\(.label)|\(.percent)"' 'brightness|Brightness 70%|70'
+
 # --- Settings (primary output override, persisted by the backend) ----------
 settings_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.settings | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }
 check "settings button at the bottom, below power" ui_field_is '.bars[0].buttons | .settings.y >= .sound.y + .sound.height' true
@@ -1116,6 +1214,7 @@ snapshot 13b-settings-primary "$net_crop"
 click_target_in "$(hf --json ui inspect | jq -r --arg o "($second)" '.panelContent.primary.options | map(endswith($o)) | index(true) | ".targets.options[\(.)]"')" || true
 check "choosing the second output makes it primary" wait_for 5 ui_field_is '"\(.primaryOutput)|\(.primaryOverride)"' "$second|$second"
 check "...the tray moves with it" wait_for 5 ui_field_is '[.bars[] | select(.buttons.tray.shown) | .output] | join(",")' "$second"
+check "...so do the notification popups" wait_for 5 ui_field_is '.notifications.window.output' "$second"
 check "...the choice is saved" wait_for 5 grep -qx "$second" "$XDG_STATE_HOME/hf-shell/primary-output"
 e2e_remove_output || true
 check "the chosen output unplugged: automatic again, the choice kept as disconnected" wait_for 10 ui_field_is '"\(.primaryOutput)|\(.panelContent.primary.text)"' "HEADLESS-1|$second (disconnected)"

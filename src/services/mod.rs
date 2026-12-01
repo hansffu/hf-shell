@@ -4,6 +4,7 @@
 //! it changes.
 
 pub mod audio_devices;
+pub mod backlight;
 pub mod niri;
 pub mod niri_ipc;
 pub mod outputs;

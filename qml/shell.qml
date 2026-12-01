@@ -5,6 +5,7 @@
 import QtQuick
 import Quickshell
 import qs.bar
+import qs.notifications
 import qs.services
 
 ShellRoot {
@@ -14,6 +15,13 @@ ShellRoot {
         model: Quickshell.screens
 
         Bar {}
+    }
+
+    // Notification popups and the OSD on the primary output, only while shown.
+    LazyLoader {
+        active: Notifications.popups.length > 0 || Osd.current !== null
+
+        Popups {}
     }
 
     // Instantiate the backend connection eagerly, even if nothing binds to it yet.

@@ -127,12 +127,20 @@ PanelWindow {
             output: bar.modelData?.name ?? ""
         }
 
+        NotificationButton {
+            id: notificationButton
+
+            anchors.horizontalCenter: parent.horizontalCenter
+            y: clockButton.y + clockButton.height + 4
+            output: bar.modelData?.name ?? ""
+        }
+
         // Bounded so the workspaces always fit below it; scrolls when needed.
         WorkspaceApps {
             id: workspaceApps
 
             anchors.horizontalCenter: parent.horizontalCenter
-            y: clockButton.y + clockButton.height + 8 // AGS: 0.5rem below the clock
+            y: notificationButton.y + notificationButton.height + 8 // AGS: 0.5rem below the top buttons
             maxHeight: bar.height - y - 4 - workspaces.height - (bar.bottomGroupShown ? 4 + bar.bottomGroupHeight : 0) - (tray.visible ? 24 + tray.height : 0)
             output: bar.modelData?.name ?? ""
         }
@@ -206,6 +214,7 @@ PanelWindow {
         panels: panelHost,
         buttons: () => ({
                 clock: clockButton.geometry(),
+                notifications: notificationButton.inspect(),
                 network: networkButton.inspect(),
                 bluetooth: bluetoothButton.inspect(),
                 sound: soundButton.inspect(),
@@ -229,6 +238,7 @@ PanelWindow {
         screen: bar.modelData
         buttons: ({
                 clock: clockButton,
+                notifications: notificationButton,
                 network: networkButton,
                 bluetooth: bluetoothButton,
                 sound: soundButton,

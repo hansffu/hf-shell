@@ -308,6 +308,7 @@ Item {
 
     readonly property var components: ({
             clock: clockPanel,
+            notifications: notificationsPanel,
             bluetooth: bluetoothPanel,
             network: networkPanel,
             sound: soundPanel,
@@ -320,6 +321,12 @@ Item {
         id: clockPanel
 
         ClockPanel {}
+    }
+
+    Component {
+        id: notificationsPanel
+
+        NotificationsPanel {}
     }
 
     Component {

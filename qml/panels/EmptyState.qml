@@ -10,6 +10,7 @@ ColumnLayout {
 
     property string icon
     property string text
+    property int iconSize: 28
 
     Layout.fillWidth: true
     spacing: 6
@@ -18,7 +19,7 @@ ColumnLayout {
         Layout.alignment: Qt.AlignHCenter
         visible: root.icon !== "" && loaded
         name: root.icon
-        size: 28
+        size: root.iconSize
         color: Theme.muted
     }
 

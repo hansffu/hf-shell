@@ -73,6 +73,9 @@ pub mod method {
     /// closes an open panel (window opened, window focused, workspace
     /// focused). No params.
     pub const NIRI_DISMISS_PANELS: &str = "niri.dismiss_panels";
+    /// backend → UI notification (an event): the screen brightness changed.
+    /// Params: `{ "value": 0..1 }`. Not sent for a device's first reading.
+    pub const OSD_BRIGHTNESS: &str = "osd.brightness";
 }
 
 /// Error codes. -32xxx below -32000 are JSON-RPC standard codes.

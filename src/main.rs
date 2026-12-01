@@ -219,6 +219,8 @@ async fn run_shell() -> Result<ExitCode> {
     tokio::spawn(async move { niri.run(services::niri_ipc::Discovery::from_env()).await });
     let audio = shared.audio.clone();
     tokio::spawn(async move { audio.run().await });
+    let backlight = shared.backlight.clone();
+    tokio::spawn(async move { backlight.run(services::backlight::dir_from_env()).await });
     tokio::spawn(server::serve(listener, shared));
 
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -344,7 +346,7 @@ fn panel_params(action: &PanelAction) -> Value {
 fn describe(command: &Command, result: &Value) -> String {
     match command {
         Command::Status => format!(
-            "hf-shell {} (pid {}, up {})\nUI: {}\nniri: {}\nprimary output: {}\nconfig: {}\nsocket: {}",
+            "hf-shell {} (pid {}, up {})\nUI: {}\nniri: {}\nprimary output: {}\nbacklight: {}\nconfig: {}\nsocket: {}",
             result["version"].as_str().unwrap_or("?"),
             result["pid"],
             format_duration(result["uptime_secs"].as_u64().unwrap_or(0)),
@@ -359,6 +361,7 @@ fn describe(command: &Command, result: &Value) -> String {
                 "not connected"
             },
             result["primary_output"].as_str().unwrap_or("none"),
+            result["backlight"].as_str().unwrap_or("none"),
             result["config_path"].as_str().unwrap_or("?"),
             result["socket_path"].as_str().unwrap_or("?"),
         ),

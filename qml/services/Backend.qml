@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Wayland
 import qs.theme
 
 // Connection to the Rust backend (see src/protocol.rs for the contract).
@@ -74,6 +75,19 @@ Singleton {
             bluetooth: BluetoothStatus.inspect(),
             power: PowerStatus.inspect(),
             audio: AudioStatus.inspect(),
+            osd: Osd.inspect(),
+            osdShown: Osd.shownCount,
+            notifications: Object.assign(Notifications.inspect(), {
+                popups: UiState.popupWindow?.inspect() ?? [],
+                settled: UiState.popupWindow?.settled ?? true,
+                window: UiState.popupWindow ? {
+                    output: UiState.popupWindow.screen?.name ?? null,
+                    layer: ["background", "bottom", "top", "overlay"][UiState.popupWindow.WlrLayershell.layer] ?? null,
+                    namespace: UiState.popupWindow.WlrLayershell.namespace,
+                    // Input regions: one per visible notification card.
+                    inputRects: UiState.popupWindow.cardRects.length
+                } : null
+            }),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {
@@ -144,7 +158,8 @@ Singleton {
             root.primaryAutomatic = params.automatic ?? "";
             root.primaryOverride = params.override ?? "";
         },
-        "state.audio.devices": params => root.audioDevices = params
+        "state.audio.devices": params => root.audioDevices = params,
+        "osd.brightness": params => Osd.showBrightness(params.value)
     })
 
     function handleLine(line: string): void {

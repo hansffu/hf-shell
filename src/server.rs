@@ -22,6 +22,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use crate::config::Config;
 use crate::protocol::{HelloParams, Kind, Message, Role, RpcError, code, method};
 use crate::services::audio_devices::AudioDevices;
+use crate::services::backlight::Backlight;
 use crate::services::niri_ipc::Niri;
 use crate::services::outputs::{self, Primary};
 
@@ -36,6 +37,7 @@ pub struct Shared {
     pub socket_path: PathBuf,
     pub niri: Arc<Niri>,
     pub audio: Arc<AudioDevices>,
+    pub backlight: Arc<Backlight>,
     /// The settings panel's primary output, and where it is saved (none in
     /// tests that don't need it).
     primary_override: watch::Sender<Option<String>>,
@@ -68,6 +70,7 @@ impl Shared {
             socket_path,
             niri: Arc::new(Niri::default()),
             audio: Arc::new(AudioDevices::default()),
+            backlight: Arc::new(Backlight::default()),
             primary_override: watch::Sender::new(None),
             override_file: None,
             override_save: Arc::default(),
@@ -283,6 +286,7 @@ async fn ui_session(
         method::STATE_AUDIO_DEVICES,
         json!(sent_audio),
     ));
+    let mut brightness = shared.backlight.subscribe();
     let mut sent = config;
     let mut push_primary = |config: &Config, screens: &[String]| {
         let primary = shared.primary(config, screens);
@@ -345,6 +349,11 @@ async fn ui_session(
                     send(Message::notification(method::STATE_AUDIO_DEVICES, json!(view)));
                     sent_audio = view;
                 }
+            },
+            level = brightness.recv() => match level {
+                Ok(value) => send(Message::notification(method::OSD_BRIGHTNESS, json!({ "value": value }))),
+                Err(broadcast::error::RecvError::Lagged(_)) => {}
+                Err(broadcast::error::RecvError::Closed) => {}
             },
             dismiss = niri_dismiss.recv() => match dismiss {
                 Ok(()) | Err(broadcast::error::RecvError::Lagged(_)) => {
@@ -567,6 +576,7 @@ async fn dispatch_cli(
             "ui_connected": shared.ui_connected(),
             "primary_output": shared.primary_output(),
             "niri_connected": shared.niri.connected(),
+            "backlight": shared.backlight.device(),
             "config_path": shared.config_path,
             "socket_path": shared.socket_path,
         })),
@@ -632,6 +642,7 @@ mod tests {
         socket: std::path::PathBuf,
         config: watch::Sender<Config>,
         audio: Arc<AudioDevices>,
+        backlight: Arc<Backlight>,
     }
 
     async fn start() -> Harness {
@@ -652,6 +663,7 @@ mod tests {
         );
         let niri = shared.niri.clone();
         let audio = shared.audio.clone();
+        let backlight = shared.backlight.clone();
         let discovery = niri_tests::discovery(&dir.path().join("niri.sock"));
         tokio::spawn(async move { niri.run(discovery).await });
         tokio::spawn(serve(listener, shared));
@@ -660,6 +672,7 @@ mod tests {
             socket,
             config,
             audio,
+            backlight,
         }
     }
 
@@ -880,6 +893,30 @@ mod tests {
         // Unchanged: nothing pushed.
         h.audio.publish(&dump);
         expect_no_push(&mut ui, &h.socket).await;
+    }
+
+    #[tokio::test]
+    async fn brightness_changes_reach_the_ui_and_status_names_the_device() {
+        let h = start().await;
+        let dev = h._dir.path().join("backlight/panel");
+        std::fs::create_dir_all(&dev).unwrap();
+        std::fs::write(dev.join("max_brightness"), "100").unwrap();
+        std::fs::write(dev.join("brightness"), "40").unwrap();
+        let backlight = h.backlight.clone();
+        let dir = h._dir.path().join("backlight");
+        tokio::spawn(async move { backlight.run(dir).await });
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut ui).await;
+        for _ in 0..200 {
+            if status_field(&h.socket, "backlight").await == json!("panel") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(status_field(&h.socket, "backlight").await, json!("panel"));
+        std::fs::write(dev.join("brightness"), "70").unwrap();
+        let osd = expect_push(&mut ui, method::OSD_BRIGHTNESS).await;
+        assert_eq!(osd, json!({ "value": 0.7 }));
     }
 
     #[tokio::test]

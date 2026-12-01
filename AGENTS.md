@@ -65,7 +65,8 @@ make layout decisions.
 - Single crate; modules: `config` (TOML semantics), `config_watch`,
   `protocol`, `server`, `supervisor`, `client`, `services/*`
   (`niri`, `niri_ipc`, `outputs`, `audio_devices`: PipeWire device
-  profiles via `pw-dump --monitor` / `pw-cli`, which Quickshell lacks).
+  profiles via `pw-dump --monitor` / `pw-cli`, which Quickshell lacks;
+  `backlight`: brightness for the OSD via inotify + kernel uevents).
 - A service owns its state and publishes it through `tokio::sync::watch`
   (or `broadcast` for event streams). The server subscribes and pushes changes;
   services don't know about sockets. See `services/niri_ipc.rs` for the shape
@@ -142,7 +143,13 @@ make layout decisions.
 - Layer surfaces: set `WlrLayershell.namespace` statically (it cannot change
   after the surface is created). Existing namespace contract: `hf-shell-bar`
   (Niri blur rules depend on it; bar and panels). `hf-shell-scrim` is the
-  outside-click catcher (must not be blurred).
+  outside-click catcher (must not be blurred). `hf-shell-notifications`:
+  notification popups and the OSD (`notifications/Popups.qml`, primary
+  output, overlay layer, created only while something shows).
+- Notifications: `services/Notifications.qml` owns the server, history,
+  popups and do not disturb (UI state: lost on a UI restart, by decision);
+  `services/Osd.qml` the OSD (volume/mic from Quickshell, brightness pushed
+  by the backend as `osd.brightness`).
 
 ## External contract — do not break
 
@@ -152,6 +159,7 @@ make layout decisions.
 - `config.toml` location and semantics (README "Theming"/"Primary output",
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
 - Layer namespace `hf-shell-bar`; bar anchored left/top/bottom, exclusive.
+  `hf-shell-notifications` for the popups/OSD surface.
 
 ## Testing (TDD)
 
@@ -203,6 +211,13 @@ Use the lowest layer that can express the behaviour:
   restart (each UI start brings a new, empty watcher). Quickshell picks some backends once per UI start
   (Networking): start the mock before a UI (re)start. Keep secrets out of
   logs (the NM mock log redacts PSKs).
+- Notifications: `notify_send APP SUMMARY BODY URGENCY [ACTIONS] [HINTS]
+  [REPLACES]` (gdbus on the private session bus; prints the id);
+  `notify_monitor_start` logs the server's signals, `notify_signal_seen
+  MEMBER ID [ARG]` checks them. Popup countdowns keep the screen changing:
+  wait for `.notifications.settled` and use `frame_shot`, not `snapshot`.
+- Brightness: `HF_SHELL_BACKLIGHT_DIR=$work/backlight`; add a device
+  complete (build it aside, `mv` it in), as sysfs does.
 - Audio: `pipewire_start` runs a private PipeWire + WirePlumber
   (`fixtures/pipewire`: null sinks/sources) before the UI restart; device
   profiles come from fake `pw-dump`/`pw-cli` on `$PATH`

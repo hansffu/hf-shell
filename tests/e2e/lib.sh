@@ -91,7 +91,7 @@ e2e_setup_env() {
 
 # Stop processes; keep artifacts when asked or when something failed.
 e2e_cleanup() { # failed(0/1)
-  for pid in $hf_pid $vnc_pids $niri_pid $nm_pid $bt_pid $upower_pid $sni_pids $pipewire_pids $system_bus_pid $session_bus_pid $sway_pid; do
+  for pid in $hf_pid $vnc_pids $notify_monitor_pid $niri_pid $nm_pid $bt_pid $upower_pid $sni_pids $pipewire_pids $system_bus_pid $session_bus_pid $sway_pid; do
     kill "$pid" 2>/dev/null || true
   done
   wait 2>/dev/null || true
@@ -399,6 +399,32 @@ upower_mock_start() {
   wait_for 5 upower ping
 }
 upower() { python3 "$HF_E2E_UPOWER_MOCK" "$@"; }
+
+# Notifications to the UI's server on the private session bus. Prints the id.
+notify_send() { # app summary body urgency(0-2) [actions] [extra hints] [replaces-id]
+  gdbus call --session --dest org.freedesktop.Notifications \
+    --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.Notify \
+    "$1" "${7:-0}" "" "$2" "$3" "${5:-[]}" "{'urgency': <byte $4>${6:+, $6}}" 'int32 -1' |
+    sed -E 's/^\(uint32 ([0-9]+),\)$/\1/'
+}
+# The server's signals (ActionInvoked, NotificationClosed) as dbus-monitor
+# prints them, in $out/notify-signals.log.
+notify_monitor_pid=""
+notify_monitor_start() {
+  dbus-monitor --session "type='signal',interface='org.freedesktop.Notifications'" \
+    >"$out/notify-signals.log" 2>&1 &
+  notify_monitor_pid=$!
+}
+# The server sent signal MEMBER whose first argument is ID (and whose second,
+# when given, is ARG: an action key or a close reason).
+notify_signal_seen() { # member id [arg]
+  awk -v m="member=$1" -v id="uint32 $2" -v arg="${3:-}" '
+    index($0, m) { want = 1; n = 0; next }
+    want && n == 0 { n = 1; if (index($0, id) == 0) want = 0; else if (arg == "") found = 1; next }
+    want && n == 1 { if (index($0, arg)) found = 1; want = 0 }
+    END { exit !found }' "$out/notify-signals.log"
+}
 
 hf() { "$bin" "$@"; }
 ui_connected() { hf status 2>/dev/null | grep -q 'UI: connected'; }

@@ -33,6 +33,20 @@ live in AGENTS.md and the code.
 - Workspace apps :: The windows of the active workspace, as icons on the bar.
 - Primary screen :: The screen used when nothing says which (keybindings,
   CLI).
+- Notification popup :: A notification card at the top right of the
+  primary output, counting down (low 6 s, normal 10 s, critical until
+  closed); hovering or being away pauses it. At most five, newest first.
+- Notification card :: One notification as drawn in a popup or the
+  centre: image, title, body, actions, close button; urgency on its left edge.
+- Notification centre :: The panel of the notification bar button: unread
+  notifications by urgency, then the history; do not disturb and clear.
+- History :: The notifications received since the UI started (at most 80,
+  newest first), read or unread, kept after their popup or the app closed
+  them. Not kept across UI restarts.
+- Do not disturb (DND) :: Notifications are kept in the history but don't
+  pop up.
+- OSD :: The short card above the popups after a volume, microphone or
+  brightness change (or a screen capture event).
 - Switch animation (blob) :: How one open panel turns into another when
   switching.
 

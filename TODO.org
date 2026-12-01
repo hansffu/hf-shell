@@ -57,14 +57,14 @@ Depends: panel framework
 - [X] Auto-close panels on niri =window-opened=, =window-focus-changed= (id > 0), =workspace-activated= (focused) — only when a panel is visible (M2: rule in =services/niri.rs=, =niri.dismiss_panels= event; "opened" = a new window id after the initial window list, not a title change)
 - [X] Escape from nested popups (tray menus, dropdowns) closes them first: Select takes focus while open; the tray menu panel goes back from a submenu first
 - [X] Settings-panel override of the primary output (M3 settings panel)
-- [ ] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes → M3/M4
-- [ ] Per-monitor widgets: notification button panel placement, screen toolkit pins → M4/M5 (workspaces, workspace apps: done in M2)
+- [X] Primary-only surfaces: notification popups, OSD, tray; move them when primary changes (M3 tray, M4 popups/OSD)
+- [ ] Per-monitor widgets: notification button panel placement (done, M4: per bar), screen toolkit pins → M5 (workspaces, workspace apps: done in M2)
 - [X] =HF_SHELL_ICON_THEME= (default Papirus-Dark): Quickshell 0.3.0 reads =QS_ICON_THEME= at startup (=launch.cpp=); the supervisor sets it (M2, e2e-tested with a fixture theme)
 - [X] Bundle fallback icon themes: adwaita + hicolor appended to the UI's =XDG_DATA_DIRS= (baked in as =HF_SHELL_FALLBACK_DATA_DIRS=). Caveat: Qt only falls back through the theme's =Inherits= chain (GTK implicitly used Adwaita), so a theme that neither has nor inherits =application-x-executable= (or an uninstalled =HF_SHELL_ICON_THEME=) shows no fallback icon
 - [ ] Symbolic icon recolouring to =Theme.fg= (GTK did this implicitly) → first symbolic-icon consumer (M3 audio/network/bluetooth); workspace apps use full-colour app icons, no snapshot showed a need
 - [ ] Silence or fix =qt.qpa.services= portal warning "Could not register app ID org.quickshell" (=//@ pragma AppId=, desktop file?) → M8
 - [ ] Port remaining derived roles as widgets need them (workspace empty, danger bg/hover, graph bg) — already defined in =Theme.qml=; verify visually against AGS screenshots → with the widgets
-- [ ] Font family/size parity with GTK defaults; badges (0.58rem bold pill, −0.25rem offset) → M4 notification badge
+- [ ] Font family/size parity with GTK defaults; badges: notification badge done in M4 (9 px bold pill, overlapping the icon)
 - [X] Button metrics (1.5×1.75rem, 0.25rem radius) and hover/active states (=bar/BarButton.qml=)
 - [X] Bar 50% wider than AGS: 36 px (=Theme.barWidth=); buttons, panels and the scrim follow it. Pills fill the bar less the AGS 0.25rem margins (GTK stretched them; AGS =min-width= 0.875rem was only a minimum); icons stay 18 px
 
@@ -105,6 +105,7 @@ Depends: Niri IPC service, icon lookup
   - [X] Icons: ".desktop" suffix stripped (case-insensitive) for the desktop-entry lookup, raw app id for the theme; an icon that fails to load (e.g. missing absolute path) falls through to the next candidate; absolute paths are percent-encoded per segment (=#=, =%=, spaces)
   - [X] Apps region is bounded (scrolls) so the workspace pills always fit on short outputs
 - [ ] Workspace stack itself can overflow a very short output (e.g. 5 pills at 150 logical px, even with the apps hidden): decide clip/scroll/shrink
+  - M4's notification button (32 px more at the top) makes this happen 32 px sooner. The standard =--scale 2= run (1280x720 physical = 640x360 logical) is not meaningful at that size (user: skip it); M4's HiDPI rendering was checked with a 2560x1440 output at scale 2
 - [ ] App list scrolling has no visual hint (fade/indicator) and no wheel test; scrolling the active window into view is not done
 
 * DONE M3 Core widgets
@@ -207,40 +208,53 @@ Depends: M1 primary output
 - [ ] The choice applies at once and is saved in the background (serialized, atomic): a backend exit right after choosing, or a disk error (logged), keeps the previous saved choice
 ** DONE Bar layout parity                                            :preserve:
 - [X] Existing widgets in AGS order: top clock, workspace apps, tray (primary); centre workspaces; bottom network, bluetooth, sound, power, settings
-- [ ] Later slots: notification button and Slack (top, after the clock); screen toolkit, capture stop, system monitor (bottom, above network) → M4/M5
+- [ ] Later slots: notification button (done, M4) and Slack (top, after the clock); screen toolkit, capture stop, system monitor (bottom, above network) → M5
 
-* TODO M4 Notifications and OSD
-** TODO Notification server (Quickshell.Services.Notifications)      :preserve:
+* DONE M4 Notifications and OSD
+User decisions: history and do not disturb are UI state (lost on a UI restart: "don't need to worry about losing notifications on restart"); no backend for notifications; brightness is a backend service.
+** DONE Notification server (Quickshell.Services.Notifications)      :preserve:
 Depends: M1 primary output
-- [ ] Own =org.freedesktop.Notifications=; =keepOnReload= so UI restarts don't drop notifications (backend can't hold D-Bus objects; check what survives a UI restart) :infra:
-- [ ] History: newest first, cap 80; same id replaces and moves to top; snapshot fields (app name/icon, summary, body, desktop entry, image, urgency, actions); =read= / =resolved= flags; record survives release
-- [ ] DND toggle. AGS drops notifications entirely while DND — decide: store silently instead :fix:
-- [ ] Popups: max 5 newest-first, drop oldest; timeouts low 6 s, normal 10 s, critical never; app =expire_timeout= ignored
-- [ ] Countdown pauses while hovered or user idle (≥ 60 s, only after activity seen). AGS used =org.freedesktop.ScreenSaver.GetSessionIdleTime= (likely absent on niri) → use =IdleMonitor= (ext-idle-notify) :fix:
-- [ ] On expiry: remove popup, keep record; AGS does not dismiss at the daemon — decide :fix:
-- [ ] =resolved= (closed by app) removes popup, keeps record
-- [ ] Popup window: primary output, overlay layer, top-right, exclusion ignore, 1.5rem margin; visible only with popups or active OSD; OSD card above popups. Pick a namespace (e.g. =hf-shell-notifications=) and document it
-** TODO Notification card                                            :preserve:
-- [ ] 384px, shadow, hover background; urgency styling (low muted no border; normal primary left border; critical danger left border)
-- [ ] Remaining-time level bar (popups with timeout) + close button
-- [ ] 32px image: image → app_icon → desktop entry icon → app_name icon → dialog-information; =file://= / absolute paths load as files
-- [ ] Title summary → app name → "Notification" (≤3 lines, wrap); body with HTML stripped (≤3 lines), hidden when empty
-- [ ] Actions stacked vertically, =default= filtered out; action marks read and invokes, keeps popup
-- [ ] Invoke =default= action on card click (AGS: nothing happens) :fix:
-- [ ] Close: popup → mark read, dismiss at daemon, keep record; centre → dismiss and delete record
-** TODO Notification button and centre                               :preserve:
-- [ ] Bar icon + red unread badge (hidden at 0)
-- [ ] Opening marks all read but keeps opened-while-unread ones styled/sectioned as unread until closed
-- [ ] Sections Critical / Normal / Low (unread) then History; hidden when empty; empty state ("No notifications", 42px icon, 220px tall)
-- [ ] Height budget: max 70 % monitor height − 112px chrome − 28px per section gap; each section min 96px + share proportional to count; sections scroll independently
-- [ ] Header: "Notifications (N)", DND toggle (primary when on), "Clear history" (clears records + popups, no daemon dismiss), close
-** TODO OSD                                                          :preserve:
+- [X] Own =org.freedesktop.Notifications= (=services/Notifications.qml=); =keepOnReload= covers QML hot reload only (same process): replayed objects come back as read records, no popups. A UI process restart loses the server, its objects and ids (decided: fine)
+- [X] History: newest first, cap 80 (dropped live ones are =expire()=d); a replacement (property change of a tracked object, coalesced) updates in place, moves to top, unread, re-pops; snapshot fields; =read= / =resolved=; a closed one keeps its record without actions
+- [X] DND toggle: store silently (record + badge, no popup) :fix:
+- [X] Popups: max 5 newest-first; low 6 s, normal 10 s, critical never; app =expire_timeout= ignored
+- [X] Countdown pauses while hovered or the user is idle: =IdleMonitor= (ext-idle-notify, 60 s, inhibitors ignored) :fix:. No "activity seen" guard (ext-idle-notify starts counting at UI start): if the user stays away across a UI restart, popups pause after 60 s instead of running out
+- [X] On expiry: remove popup, keep record, no daemon dismiss (actions stay usable from the centre) :fix:
+- [X] =resolved= (closed by app, action, dismiss) removes popup, keeps record
+- [X] Popup window (=notifications/Popups.qml=): primary output (moves with it), overlay layer, top-right, exclusion ignore, 1.5rem margin, only while popups or OSD show, input only on the cards; namespace =hf-shell-notifications= (README, AGENTS)
+- [ ] Identical replacement (same replaces-id, nothing changed) emits no property change in Quickshell 0.3: no re-popup, no move to top
+- [ ] Image data (image-data hint): Quickshell's qsimage URL dies with the object, so a centre card first drawn after the notification closed falls back to the app icon; a replacement with new image data may keep the same URL (no imageChanged), so the snapshot keeps the old picture. hintsChanged is not watched on purpose (progress-only updates would re-pop as unread)
+- [ ] Malformed entities in bodies stay literal (&#1114112;, &#12ab;); e2e covers it
+- [ ] =transient= hint not honoured (transient notifications are kept in the history); hints-only changes (e.g. progress value) ignored
+- [ ] Idle pause (IdleMonitor) and its niri support: manual check (user)
+- [ ] Manual check (user): blueman-applet (and other apps) no longer show their own popups; real notify-send/Slack/Firefox with actions and images
+** DONE Notification card                                            :preserve:
+- [X] 384px, shadow, hover background; urgency left edge (low none, normal primary, critical danger)
+- [X] Remaining-time bar (popups with timeout) + close button
+- [X] 32px image: image data → raw =image-path= hint (absolute/file:// as a file; Quickshell wraps paths in icon URLs) → app_icon → desktop entry icon → app name entry/icon → dialog-information; a failing one falls through; none loads: no gap
+- [X] Title summary → app name → "Notification" (≤3 lines, plain text); body plain text: tags stripped, entities decoded (≤3 lines), hidden when empty
+- [X] Actions stacked, =default= filtered; an action marks read and invokes. Quickshell closes a non-resident notification on invoke, so its popup goes (AGS kept it)
+- [X] Invoke =default= action on card click :fix:
+- [X] Close: popup → mark read, dismiss at daemon, keep record; centre → dismiss and delete record
+** DONE Notification button and centre                               :preserve:
+- [X] Bar bell (below the clock; crossed out while DND) + red unread badge (0.58rem bold pill, hidden at 0)
+- [X] Opening marks all read but keeps opened-while-unread ones in their unread section (styled unread) until closed; arrivals while open are unread
+- [X] Sections Critical / Normal / Low (unread) then History; hidden when empty; empty state ("No notifications", 42px icon, 220px tall)
+- [X] Height budget (AGS): max(96, 70 % screen − 112 − 28 per gap); each section 96 + share by count; sections scroll independently. On a very short screen the 96 minimums can exceed the budget (as in AGS): the panel scrolls then (a smaller minimum pushed card controls out of reach at 360 logical px)
+- [X] Header: "Notifications (N)" (unread count, as AGS: arrivals since opening; user: match AGS), DND toggle (primary when on), "Clear history", close; accessible names on the three icon buttons
+- [ ] Hover tooltips for icon-only panel buttons (AGS had them): needs a tooltip control in the panel kit
+- [X] Clear history: records + popups; still-open notifications are expired at the app (reason 1) instead of leaked (AGS: no daemon dismiss) :fix:
+- [ ] Section scroll positions reset when the history changes (Repeater over plain arrays)
+** DONE OSD                                                          :preserve:
 Depends: M3 audio, popup window
-- [ ] Volume and mic OSD from default sink/source volume/mute changes (> 0.005 or mute flip); default-device switches don't trigger (re-baseline); suppress first 1.5 s after start
-- [ ] Brightness OSD: first =/sys/class/backlight/*= with max > 0; watch with inotify in the backend instead of 250 ms polling; first reading is baseline :fix:
-- [ ] Label-only OSD for screen capture events
-- [ ] Card: 32px icon, label ("Volume 45%", "Muted", "Microphone muted", "Brightness 70%"), 0.5rem primary level bar clamped 0..1, shown 1400 ms, replaced and restarted by new events
-- [ ] Re-detect backlight device on hotplug (AGS cached forever) :fix:
+- [X] Volume and mic OSD from default sink/source (> 0.005 or mute flip); default switch re-baselines (plus 300 ms settling: PipeWire adjusts the new device right after a switch, seen in e2e); first 1.5 s suppressed
+- [X] Brightness OSD: backend =services/backlight.rs=, first =/sys/class/backlight/*= by name with max > 0; inotify on the device directory, no polling; first reading is the baseline; =osd.brightness= event :fix:
+- [X] Card: 32px icon, label ("Volume 45%", "Muted", "Microphone muted", "Brightness 70%"), 0.5rem primary level bar clamped 0..1, 1400 ms, replaced and restarted
+- [X] Re-detect backlight device on hotplug: inotify on the class dir + kernel uevents (SUBSYSTEM=backlight) :fix:
+- [ ] Label-only OSD for screen capture events: the card supports it (value null); the trigger comes with the M5 screen toolkit
+- [ ] Mic OSD not e2e-tested: the fixture's source is virtual (no audio object in Quickshell 0.3); same code path as volume
+- [ ] Manual check (user): real backlight keys / brightnessctl, a backlight appearing after start (uevents), volume keys
+- [ ] =hf-shell osd …= / =notifications …= CLI commands: M6
 
 * TODO M5 Rust data services
 ** TODO System monitor service                                       :preserve:
