@@ -124,15 +124,18 @@ not make layout decisions.
   `{name, output, gen}`; `PanelHost` (one per bar) draws it **inside the
   bar's own layer surface**: niri computes blur/xray per surface, so a
   separate panel surface got a different backdrop than the bar (a hard edge
-  on real niri). The bar widens while a panel is open (exclusive zone stays
-  the strip), takes `keyboardFocus: Exclusive`, and sets its input mask and
-  `BackgroundEffect.blurRegion` (ext-background-effect) to the strip plus the
-  panel's shape. Not a `PopupWindow`: a grabbing xdg popup needs an input
-  serial, so it can't open from the CLI/keybindings. Outside clicks hit a
-  transparent `hf-shell-scrim` surface on every output (the bar strip stays
-  clickable; a hole where the panel takes input). Shape: square on the bar
-  side, `Theme.panelRadius` outer corners, concave `Theme.panelTail` tails
-  into the bar or the screen edge it touches; centred on its bar button.
+  on real niri). While a panel is open the bar (the full-output frame)
+  takes `keyboardFocus: Exclusive`, its input mask grows to the whole
+  output (a click outside the panel and the strip's buttons dismisses it),
+  and its `BackgroundEffect.blurRegion` (ext-background-effect) is the frame
+  plus the panel's shape. Not a `PopupWindow`: a grabbing xdg popup needs an
+  input serial, so it can't open from the CLI/keybindings. Other outputs get
+  a transparent `hf-shell-scrim` surface (their strip stays clickable). Not a
+  scrim with an input hole on the panel's own output: a transparent surface
+  doesn't redraw, so its changed input region never reached the compositor.
+  Shape: square on the bar side, `Theme.panelRadius` outer corners, concave
+  `Theme.panelTail` tails into the bar or the frame edge it touches; centred
+  on its bar button.
   One shape per bar (`panels/PanelGeometry.js` canonical geometry, drawn
   and animated by `PanelHost`): open grows out of the button, close shrinks
   back, switching morphs it (`Theme.panelBlob*`); content per opening fades
@@ -149,14 +152,30 @@ not make layout decisions.
   one 1 s sampler); never one per bar/monitor.
 - Layer surfaces: set `WlrLayershell.namespace` statically (it cannot change
   after the surface is created). Existing namespace contract: `hf-shell-bar`
-  (Niri blur rules depend on it; bar and panels). `hf-shell-scrim` is the
-  outside-click catcher (must not be blurred). `hf-shell-notifications`:
-  notification popups and the OSD (`notifications/Popups.qml`, primary
-  output, overlay layer, created only while something shows).
+  (Niri blur rules depend on it): the frame, one full-output surface per
+  screen (strip + 7 px edges around a rounded hole, `bar/Bar.qml`) that
+  also draws panels and the OSD notch. `hf-shell-strut`: four invisible
+  surfaces per screen reserving the strip and the edges (`bar/Struts.qml`;
+  a layer surface reserves one edge only). `hf-shell-scrim` is the
+  outside-click catcher on outputs other than the open panel's (must not be
+  blurred); on its own output the bar takes outside clicks.
+  `hf-shell-notifications`: notification popups only
+  (`notifications/Popups.qml`, primary output, overlay layer, created only
+  while something shows).
+- Frame painting (`bar/Bar.qml`): frame, panel shape and notch are drawn
+  in the opaque RGB of `Theme.bg` in one layer whose opacity is the
+  effective alpha (`Theme.panelBg.a`: theme alpha x `background_opacity`),
+  so overlaps never blend twice; the shadow is the frame (and notch) in
+  black, shifted and blurred, under them in that layer. Its source is a
+  `ShaderEffectSource` (`hideSource`), not a hidden layer: Shapes in an
+  invisible subtree aren't polished, so a changing path never updated. `PanelHost` covers the
+  hole: panel geometry is in hole coordinates (`originY` on screen), its
+  `inputRect`/`blurParts` in surface coordinates.
 - Notifications: `services/Notifications.qml` owns the server, history,
   popups and do not disturb (UI state: lost on a UI restart, by decision);
   `services/Osd.qml` the OSD (volume/mic from Quickshell, brightness pushed
-  by the backend as `osd.brightness`).
+  by the backend as `osd.brightness`), drawn as `osd/Notch.qml` in the
+  primary bar's frame (PanelGeometry transposed onto the top edge).
 
 ## External contract — do not break
 
@@ -165,8 +184,10 @@ not make layout decisions.
   Quickshell ≥ 0.3.0).
 - `config.toml` location and semantics (README "Theming"/"Primary output",
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
-- Layer namespace `hf-shell-bar`; bar anchored left/top/bottom, exclusive.
-  `hf-shell-notifications` for the popups/OSD surface.
+- Layer namespace `hf-shell-bar`: the frame, anchored on all four edges,
+  not exclusive; `hf-shell-strut` surfaces reserve 36 px left and 7 px
+  top/right/bottom. `hf-shell-notifications` for the popup surface (the OSD
+  is in `hf-shell-bar`).
 
 ## Testing (TDD)
 

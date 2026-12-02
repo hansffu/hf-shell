@@ -113,34 +113,38 @@ function normalize(g, screenHeight) {
     return o;
 }
 
-// SVG path (cubic quarter circles), "" when nothing is drawn.
-function outline(g) {
+// SVG path (cubic quarter circles), "" when nothing is drawn. With `hang`
+// ({ ox, oy }), the shape hangs from a horizontal edge (the OSD notch):
+// canonical (x, y) is drawn at (ox + y, oy + x).
+function outline(g, hang) {
     if (!g || g.w < 0.5 || g.bottom - g.top < 0.5)
         return "";
     const f = n => n.toFixed(2);
+    const p = (x, y) => hang ? `${f(hang.ox + y)} ${f(hang.oy + x)}` : `${f(x)} ${f(y)}`;
     const { top, bottom, w, aT, bT, cT, aB, bB, cB } = g;
-    return `M 0 ${f(top - aT)} C 0 ${f(top - aT + K * aT)} ${f(aT - K * aT)} ${f(top)} ${f(aT)} ${f(top)} `
-        + `L ${f(w - bT + cT)} ${f(top)} C ${f(w + (cT - bT) * (1 - K))} ${f(top)} ${f(w)} ${f(top + (bT + cT) * (1 - K))} ${f(w)} ${f(top + bT + cT)} `
-        + `L ${f(w)} ${f(bottom - bB - cB)} C ${f(w)} ${f(bottom - (bB + cB) * (1 - K))} ${f(w + (cB - bB) * (1 - K))} ${f(bottom)} ${f(w - bB + cB)} ${f(bottom)} `
-        + `L ${f(aB)} ${f(bottom)} C ${f(aB - K * aB)} ${f(bottom)} 0 ${f(bottom + aB - K * aB)} 0 ${f(bottom + aB)} Z`;
+    return `M ${p(0, top - aT)} C ${p(0, top - aT + K * aT)} ${p(aT - K * aT, top)} ${p(aT, top)} `
+        + `L ${p(w - bT + cT, top)} C ${p(w + (cT - bT) * (1 - K), top)} ${p(w, top + (bT + cT) * (1 - K))} ${p(w, top + bT + cT)} `
+        + `L ${p(w, bottom - bB - cB)} C ${p(w, bottom - (bB + cB) * (1 - K))} ${p(w + (cB - bB) * (1 - K), bottom)} ${p(w - bB + cB, bottom)} `
+        + `L ${p(aB, bottom)} C ${p(aB - K * aB, bottom)} ${p(0, bottom + aB - K * aB)} ${p(0, bottom + aB)} Z`;
 }
 
-// Background blur parts, x offset by ox (bar coordinates): the panel rect
+// Background blur parts, offset by (ox, oy) (surface coordinates): the panel rect
 // with its outer corner radii, plus each tail as a square minus the circle
 // its curve follows (index: 0 bar above, 1 bar below, 2 top edge, 3 bottom
 // edge; absent = nulls). Where a corner and an edge tail coexist
 // (mid-morph) this approximates the painted curve.
-function blurParts(g, ox) {
+function blurParts(g, ox, oy) {
+    oy = oy || 0;
     if (!g || Math.round(g.w) <= 0 || Math.round(g.bottom) <= Math.round(g.top))
         return null;
     const r = Math.round;
     const top = r(g.top), b = r(g.bottom), w = r(g.w);
     const part = (t, sx, sy, cx, cy) => r(t) > 0 ? {
-        square: { x: ox + r(sx), y: r(sy), width: r(t), height: r(t) },
-        circle: { x: ox + r(cx - t), y: r(cy - t), width: r(2 * t), height: r(2 * t) }
+        square: { x: ox + r(sx), y: oy + r(sy), width: r(t), height: r(t) },
+        circle: { x: ox + r(cx - t), y: oy + r(cy - t), width: r(2 * t), height: r(2 * t) }
     } : { square: null, circle: null };
     return {
-        panel: { x: ox, y: top, width: w, height: b - top },
+        panel: { x: ox, y: oy + top, width: w, height: b - top },
         topRightRadius: g.cT >= 0.5 ? 0 : r(g.bT),
         bottomRightRadius: g.cB >= 0.5 ? 0 : r(g.bB),
         tails: [
@@ -155,4 +159,25 @@ function blurParts(g, ox) {
 // Horizontal extent (panel plus a screen-edge tail).
 function extent(g) {
     return g ? g.w + Math.max(g.cT, g.cB) : 0;
+}
+
+// The same shapes hanging from a horizontal edge (the OSD notch): canonical
+// "x from the bar" is the depth below the edge, "y" runs along it. A rect
+// in canonical coordinates as a surface rect, the edge's start at (ox, oy).
+function transposeRect(r, ox, oy) {
+    return r ? { x: ox + r.y, y: oy + r.x, width: r.height, height: r.width } : null;
+}
+
+// blurParts() of a hanging shape, in surface coordinates: the outer corners
+// (canonical top/bottom right) become the bottom left/right ones.
+function hangingBlurParts(g, ox, oy) {
+    const p = blurParts(g, 0, 0);
+    if (!p)
+        return null;
+    return {
+        panel: transposeRect(p.panel, ox, oy),
+        bottomLeftRadius: p.topRightRadius,
+        bottomRightRadius: p.bottomRightRadius,
+        tails: p.tails.map(t => ({ square: transposeRect(t.square, ox, oy), circle: transposeRect(t.circle, ox, oy) }))
+    };
 }

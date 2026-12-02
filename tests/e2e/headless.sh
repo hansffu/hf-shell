@@ -152,6 +152,37 @@ bar_pixel_near() {
   }'
 }
 
+# Like pixel_is, allowing +-2 per channel (blending rounds differently).
+pixel_near() { # x y colour
+  local got
+  got=$(pixel_at "$1" "$2")
+  echo "pixel $1,$2 $got (want ~$3)"
+  awk -v a="$got" -v b="$3" 'BEGIN {
+    for (i = 1; i <= 5; i += 2) {
+      d = strtonum("0x" substr(a, i, 2)) - strtonum("0x" substr(b, i, 2))
+      if (d > 2 || d < -2) exit 1
+    }
+  }'
+}
+# A pixel darker than a colour on every channel (a shadow over it).
+pixel_darker() { # x y colour
+  local got
+  got=$(pixel_at "$1" "$2")
+  echo "pixel $1,$2 $got (want darker than $3)"
+  awk -v a="$got" -v b="$3" 'BEGIN {
+    for (i = 1; i <= 5; i += 2)
+      if (strtonum("0x" substr(a, i, 2)) >= strtonum("0x" substr(b, i, 2))) exit 1
+  }'
+}
+# The focused workspace's usable area (what the struts leave): "x y w h".
+workspace_rect() { swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .rect | "\(.x) \(.y) \(.width) \(.height)"'; }
+workspace_rect_is() { # "x y w h"
+  local got
+  got=$(workspace_rect)
+  echo "workspace rect $got (want $1)"
+  [ "$got" = "$1" ]
+}
+
 # Screenshots must not depend on the host's /etc/fonts.
 font_family_is() { # pattern expected-family
   local got
@@ -229,9 +260,20 @@ check "ui ping reaches QML and sees HEADLESS-1" ping_sees_output
 # 0.7 * 21242b + 0.3 * 5b4a8a = 322f47: the bar blends with what is behind it.
 check "bar uses the configured palette and opacity" wait_for 10 bar_pixel_near 322f47
 check "bar is 36 px wide (1.5x the AGS 24 px)" ui_field_is '.bars[0].width' 36
-check "bar is drawn 36 px wide" pixel_is 35 $((logical_height - 20)) 322f47
-check "...and no wider" pixel_is 36 $((logical_height - 20)) "$wallpaper"
-snapshot 01-startup
+check "bar is drawn 36 px wide" pixel_near 35 $((logical_height - 20)) 322f47
+# The frame (M5b): the strip plus thin top/right/bottom edges around a hole
+# with rounded inner corners, one surface; a soft shadow falls into the hole.
+edge=7
+hole_cx=$((36 + (logical_width - 36 - edge) / 2))
+check "frame: inspect reports edge, radius and the hole" wait_for 5 ui_field_is '.bars[0].frame | "\(.edge) \(.radius) \(.hole.x) \(.hole.y) \(.hole.width) \(.hole.height)"' "$edge 12 36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
+check "frame: top edge drawn in the bar colour" pixel_near "$hole_cx" 3 322f47
+check "...right edge" pixel_near $((logical_width - 3)) $((logical_height / 2)) 322f47
+check "...bottom edge" pixel_near "$hole_cx" $((logical_height - 3)) 322f47
+check "...the hole's inner corner is rounded (filled outside the arc)" pixel_near 37 $((edge + 1)) 322f47
+check "...the shadow darkens the wallpaper just inside the top edge" pixel_darker "$hole_cx" $((edge + 3)) "$wallpaper"
+check "...deep in the hole: the wallpaper" pixel_is "$hole_cx" $((logical_height / 2)) "$wallpaper"
+check "struts reserve the strip and the edges (no more)" wait_for 5 workspace_rect_is "36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
+snapshot 01-startup "$(awk -v s="$snap_scale" -v w="$logical_width" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+0", w * s, h * s }')"
 check "second instance is refused (exit 1)" exits_with 1 timeout 5 "$bin" run
 
 # --- Niri: workspaces and workspace apps (fake niri, fixtures) --------------
@@ -299,8 +341,12 @@ check "config change applies without restart" wait_for 5 bar_pixel_is 305020
 
 hf bar hide >/dev/null || true
 check "bar hide removes the bar" wait_for 5 bar_pixel_is "$wallpaper"
+check "...the frame's edges" pixel_is "$hole_cx" 3 "$wallpaper"
+check "...and its struts" wait_for 5 workspace_rect_is "0 0 $logical_width $logical_height"
 hf bar show >/dev/null || true
 check "bar show brings it back" wait_for 5 bar_pixel_is 305020
+check "...with its edges" wait_for 5 pixel_is "$hole_cx" 3 305020
+check "...and struts" wait_for 5 workspace_rect_is "36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
 
 # --- Panels -----------------------------------------------------------------
 # Inside the panel (right of the bar, below its top edge) vs the wallpaper.
@@ -342,7 +388,7 @@ bx=$(hf --json ui inspect | jq -r '.bars[0].width') || true
 check "clock panel sits at the top screen edge" ui_field_is .panelWindow.edge top
 cw=$(pw contentWidth) || true
 pb=$(($(pw contentTop) + $(pw contentHeight))) || true
-check "top-right tail joins the top screen edge" pixel_is $((bx + cw + 2)) 2 305020
+check "top-right tail joins the frame's top edge" pixel_is $((bx + cw + 2)) $((edge + 2)) 305020
 check "bottom-left tail joins the bar" pixel_is $((bx + 2)) $((pb + 2)) 305020
 check "outer corner is rounded" pixel_is $((bx + cw - 2)) $((pb - 2)) "$wallpaper"
 # Blur (ext-background-effect; sway lacks it, so only the requested shape is
@@ -365,6 +411,12 @@ seam_is_seamless() { # y: one row across the seam, every physical pixel the same
 }
 check "translucent: bar and panel blend as one surface" wait_for 5 seam_is_seamless $((pb - 30))
 snapshot 06b-clock-panel-translucent "$panel_crop"
+# A theme colour with its own alpha (RRGGBBAA) blends once too: bg alpha
+# 0.5 x opacity 0.7 = 0.35 over the wallpaper, in the plain strip and where
+# the panel fills the hole's rounded corner (frame and panel overlap there).
+write_config 30502080 ff8800 0.7
+check "alpha theme: the strip blends once (0.35)" wait_for 5 bar_pixel_near 4c4c65
+check "...and so does the panel in the hole's rounded corner" pixel_near 37 $((edge + 1)) 4c4c65
 write_config 305020 ff8800
 check "opaque again" wait_for 5 bar_pixel_is 305020
 click $((bx + 2)) $((pb + 4)) || true
@@ -374,15 +426,16 @@ check "clock panel reopens" wait_for 5 ui_field_is .panel.name clock
 # Targets move while the panel slides in; wait until it rests at the bar.
 check "...and has slid in" wait_for 5 ui_field_is .panelWindow.settled true
 
+click $panel_x $panel_y || true
+check "a click on the panel's padding keeps it open" wait_for 5 ui_field_is '"\(.panel.name)|\(.panelWindow.settled)"' 'clock|true'
 click_target nextMonth || true
 check "click on next month advances the calendar" wait_for 5 ui_field_is .panelContent.month "$next_month"
 snapshot 07-calendar-next-month "$panel_crop"
 
 key Escape || true
 check "Escape closes the panel" wait_for 5 ui_field_is .panel null
-check "closed panel is gone from the screen" wait_for 5 pixel_is $panel_x $panel_y "$wallpaper"
+check "closed panel is gone from the screen" wait_for 5 pixel_is $((panel_x + 60)) $panel_y "$wallpaper" # clear of the strip's shadow
 check "...after its close animation the bar has no panel left" wait_for 5 ui_field_is '.bars[0].panelCount' 0
-check "...and its surface is the strip again" wait_for 5 ui_field_is '.bars[0].surfaceWidth' "$bx"
 
 # A panel without a bar button (the e2e kit fixture) centres on the screen:
 # away from the edges it has tails into the bar above and below.
@@ -398,7 +451,7 @@ reserved_x() { swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .rect
 # Exclusive (not on-demand) keyboard while open: niri only focuses an
 # on-demand surface on click, so Escape after a CLI/keybinding open failed.
 check "the bar takes the keyboard exclusively while a panel is open" ui_field_is '.bars[0].keyboardFocus' exclusive
-check "compositor reserves only the strip while the bar surface is wider" ui_field_is "(.bars[0].surfaceWidth > $bx) and ($(reserved_x) == $bx)" true
+check "compositor reserves only the strip while a panel is open" ui_field_is "$(reserved_x) == $bx" true
 # Switching between panels on one bar morphs the one drawn shape (the
 # "blob", PanelHost) instead of closing and reopening. The kit fixture
 # animates 5x slower (animationScale), which gives a window to look into.
@@ -423,7 +476,7 @@ in_flight() {
   local j y w gap row inside outside
   j=$(hf --json ui inspect) || return 1
   echo "$j" | jq -e '.panelWindow.transition | .mode == "switch" and .progress >= 0.3 and .progress <= 0.7' >/dev/null || return 1
-  y=$(echo "$j" | jq -r '.panelWindow.drawn | (.top + .bottom) / 2 | floor')
+  y=$(echo "$j" | jq -r '.panelWindow | .originY + (.drawn.top + .drawn.bottom) / 2 | floor')
   w=$(echo "$j" | jq -r '.panelWindow.drawn.w | floor')
   gap=$(echo "$j" | jq -r '.panelWindow.transition | ([.from.w, .to.w] | min) - .now.w | floor')
   echo "y=$y drawn w=$w gap to the narrower settled width=$gap"
@@ -501,7 +554,7 @@ check "bluetooth panel sits at the bottom screen edge" ui_field_is .panelWindow.
 cw=$(pw contentWidth) || true
 pt=$(pw contentTop) || true
 lh=$(hf --json ui inspect | jq -r '.bars[0].height') || true
-check "bottom-right tail joins the bottom screen edge" pixel_is $((bx + cw + 2)) $((lh - 2)) 305020
+check "bottom-right tail joins the frame's bottom edge" pixel_is $((bx + cw + 2)) $((lh - edge - 2)) 305020
 check "top-left tail joins the bar" pixel_is $((bx + 2)) $((pt - 2)) 305020
 check "blur region: tails into the bar above and the bottom edge" ui_field_is '[.panelWindow.blurParts.tails | to_entries[] | select(.value.square.width > 0) | .key] | join(",")' 0,3
 check "active bluetooth button: marker in the primary colour" pixel_is 1 "$(button_y bluetooth)" ff8800
@@ -530,6 +583,7 @@ check "hotplugged output gets a bar" wait_for 10 ui_field_is '.bars | length' 2
 check "second bar shows HEADLESS-2's workspaces" wait_for 5 ui_field_is '.bars[1].workspaces | map(.id) | join(",")' 11,12
 check "second bar shows HEADLESS-2's apps" ui_field_is '.bars[1].apps | map(.id) | join(",")' 201
 check "primary stays on the first output" ui_field_is .primaryOutput HEADLESS-1
+check "...the frame is drawn there too (right edge)" wait_for 5 pixel_is $((4000 + logical_width - 3)) $((logical_height / 2)) 305020
 write_config 305020 ff8800 1.0 '[outputs]
 primary = ["HEADLESS-2"]'
 check "configured primary output wins" wait_for 5 ui_field_is .primaryOutput HEADLESS-2
@@ -687,10 +741,23 @@ check "...bar: icon by volume, percent, tooltip" wait_for 5 ui_field_is '.bars[0
 # shellcheck disable=SC2046 # "x y"
 scroll_at up $(sound_btn_xy) || true
 check "wheel up: +5 %" wait_for 5 ui_field_is .audio.sink.volume 45
-check "...the volume OSD shows it on the primary output" wait_for 5 ui_field_is '"\(.osd.kind)|\(.osd.label)|\(.osd.percent)|\(.notifications.window.output)"' 'volume|Volume 45%|45|HEADLESS-1'
-check "...settled" wait_for 5 ui_field_is .notifications.settled true
-check "...and takes no input (clicks pass through to the app behind)" ui_field_is .notifications.window.inputRects 0
-frame_shot 12g-volume-osd "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 440 * s, 140 * s, (w - 440) * s }')"
+check "...the volume OSD shows it on the primary output" wait_for 5 ui_field_is '"\(.osd.kind)|\(.osd.label)|\(.osd.percent)|\(.osd.output)"' 'volume|Volume 45%|45|HEADLESS-1'
+check "...as a notch out of the top edge, centred on the hole" wait_for 5 ui_field_is ".bars[0].notch | .settled and .drawn.y == $edge and ((.drawn.x + .drawn.width / 2 - $hole_cx) | fabs) <= 1" true
+# Open/close slide the whole notch out of / back behind the top edge: the
+# geometry samples of the last open/close (computed when it started, at
+# p 0.1 .. 0.9; not captured frames) keep the settled size, place along the
+# edge and shape (tails, corners); only y moves, between hidden and settled.
+# shellcheck disable=SC2016 # jq variables
+notch_slide_ok() { # open|close
+  ui_field_is ".bars[0].notchTransitions.$1.samples | .[0] as \$f | (length == 5) and all(.x == \$f.x and .width == 360 and .height == 54 and .tails == [28, 28] and .corners == [16, 16] and .y >= $edge - .height and .y <= $edge) and ([.[].y] | if \"$1\" == \"open\" then . == sort and .[0] < .[-1] else . == (sort | reverse) and .[0] > .[-1] end)" true
+}
+check "...it slid down out of the edge at full size, its shape intact" notch_slide_ok open
+check "...drawn in the bar colour" pixel_is "$hole_cx" $((edge + 20)) 305020
+check "...casting the frame's shadow just below it" pixel_darker "$hole_cx" $((edge + 54 + 3)) "$wallpaper"
+check "...not farther down" pixel_is "$hole_cx" $((edge + 54 + 30)) "$wallpaper"
+check "...above fullscreen windows while out (Overlay)" ui_field_is '.bars[0].layer' overlay
+check "...and takes no input (clicks pass through to the app behind)" ui_field_is '.bars[0].frame.inputParts | join(",")' frame
+snapshot 12g-volume-osd "$(awk -v s="$snap_scale" -v x="$hole_cx" 'BEGIN { printf "%dx%d+%d+0", 480 * s, 100 * s, (x - 240) * s }')"
 timeout 5 wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.40 || true
 pw_dump_emit "$HF_E2E_FIXTURES/pipewire/devices.json"
 check "device profiles reach the UI from the backend" wait_for 10 ui_field_is .audio.devices 2
@@ -919,6 +986,10 @@ check "...(a critical popup again, for the primary output step)" wait_for 5 popu
 
 # --- Brightness OSD (backend: fake /sys/class/backlight) -------------------
 check "no backlight device; the volume OSDs went after 1.4 s" ui_field_is .osd null
+check "...the notch went back into the edge" wait_for 5 ui_field_is '"\(.bars[0].notch)|\(.bars[0].layer)"' 'null|top'
+check "...sliding back up behind the edge at full size, its shape intact" notch_slide_ok close
+check "...starting from fully out" ui_field_is '.bars[0].notchTransitions.close.from' 0
+check "...(the critical popup still shows)" ui_field_is '.notifications.popups | length' 1
 # Devices appear complete, as in sysfs: built aside, then moved in.
 mkdir -p "$work/staging/hf_backlight" "$work/staging/hf_panel"
 echo 0 >"$work/staging/hf_backlight/max_brightness"
@@ -929,6 +1000,18 @@ check "a new backlight device is found (the first with a maximum)" wait_for 5 sh
 check "...its first reading shows no OSD" ui_field_is .osd null
 echo 70 >"$backlight/hf_panel/brightness"
 check "a brightness change shows the OSD" wait_for 5 ui_field_is '.osd | "\(.kind)|\(.label)|\(.percent)"' 'brightness|Brightness 70%|70'
+check "...the notch settles" wait_for 5 ui_field_is '.bars[0].notch.settled' true
+check "...popups keep their top-right place next to it" ui_field_is '.notifications.window.rect | "\(.x + .width) \(.y)"' "$logical_width 0"
+snap_settle=crop snapshot 12h-brightness-notch-and-popup "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 900 * s, 220 * s, (w - 900) * s }')"
+hf bar hide >/dev/null || true
+check "...(bar hidden)" wait_for 5 pixel_is $((logical_width - 3)) $((logical_height / 2)) "$wallpaper"
+echo 40 >"$backlight/hf_panel/brightness"
+check "with the bar hidden, the notch still shows (alone)" wait_for 5 ui_field_is '"\(.osd.percent)|\(.osd.output)|\(.bars[0].notch.settled)"' '40|HEADLESS-1|true'
+check "...drawn from the top of the screen" ui_field_is '.bars[0].notch.drawn.y' 0
+check "...in the bar colour" wait_for 5 pixel_is "$hole_cx" 20 305020
+check "...without the frame (top edge beside it)" pixel_is 60 3 "$wallpaper"
+hf bar show >/dev/null || true
+check "...(bar shown)" wait_for 5 pixel_is $((logical_width - 3)) $((logical_height / 2)) 305020
 
 # --- System monitor (fake /proc and /sys) ------------------------------------
 bar_button_xy() { hf --json ui inspect | jq -r ".bars[0].buttons.$1 | \"\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)\""; }
@@ -1003,8 +1086,28 @@ check "...(panel again)" open_screen_toolkit
 click_target_in .targets.pinRegion || true
 check "Pin region: a pinned window shows the captured image" wait_for 5 ui_field_is '.screenToolkit.pins | length == 1 and (.[0].title | test("^Pinned: pin-.*\\.png$")) and .[0].loaded and .[0].output == "HEADLESS-1"' true
 snapshot 15e-pinned-image "$(awk -v s="$snap_scale" -v w="$logical_width" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+0", w * s, h * s }')"
-swaymsg -q '[title="^Pinned: "] kill' || true
-check "...closing it removes it" wait_for 5 ui_field_is '.screenToolkit.pins | length' 0
+# A click in the hole must reach the window below it, also under the frame's
+# shadow: float the pin against the top edge (left of the notch, clear of the
+# popups on the right) and click its close button.
+check "...(the OSD is gone)" wait_for 5 ui_field_is '.bars[0].notch' null
+swaymsg -q "[title=\"^Pinned: \"] floating enable, resize set 300 200, move position 36 $edge" || true
+pin_close_xy() {
+  local rect
+  rect=$(swaymsg -t get_tree | jq -r '.. | objects | select(.name? // "" | test("^Pinned: ")) | "\(.rect.x + .window_rect.x) \(.rect.y + .window_rect.y)"' | head -1)
+  hf --json ui inspect | jq -r --arg r "$rect" '.screenToolkit.pins[0].close | ($r | split(" ") | map(tonumber)) as $o | "\($o[0] + .x | floor) \($o[1] + .y | floor)"'
+}
+pin_close_in_corner() {
+  local xy
+  xy=$(pin_close_xy) || return 1
+  echo "close button at $xy"
+  # shellcheck disable=SC2086 # "x y"
+  set -- $xy
+  [ "$2" -le $((edge + 30)) ] && [ "$1" -le $((logical_width / 2 - 200)) ]
+}
+check "...its close button lies in the hole, under the shadow" wait_for 5 pin_close_in_corner
+# shellcheck disable=SC2046 # "x y"
+click $(pin_close_xy) || true
+check "...a click in the hole reaches the window (closes the pin)" wait_for 5 ui_field_is '.screenToolkit.pins | length' 0
 
 # --- Settings (primary output override, persisted by the backend) ----------
 settings_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.settings | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }

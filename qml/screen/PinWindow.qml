@@ -24,6 +24,12 @@ FloatingWindow {
     color: Theme.bg
     visible: true
 
+    // Centre of the close button in window coordinates (`ui inspect`).
+    function closeTarget(): var {
+        const p = closeButton.mapToItem(null, closeButton.width / 2, closeButton.height / 2);
+        return { x: Math.round(p.x), y: Math.round(p.y) };
+    }
+
     // Closed by the compositor (or our button): forget it.
     onClosed: ScreenToolkit.closePin(root)
 
@@ -45,6 +51,8 @@ FloatingWindow {
             }
 
             Button {
+                id: closeButton
+
                 icon: "window-close-symbolic"
                 iconFallback: "X"
                 onClicked: ScreenToolkit.closePin(root)

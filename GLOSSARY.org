@@ -8,7 +8,18 @@ live in AGENTS.md and the code.
 * UX terms
 
 - Bar :: The vertical strip on the left edge of every screen. Holds bar
-  buttons, workspaces and workspace apps.
+  buttons, workspaces and workspace apps. Part of the frame.
+- Frame :: The bar plus thin edges at the top, right and bottom of every
+  screen, around the hole: one surface, one colour, one blur. Hidden and
+  shown with the bar (=ui bar hide/show=).
+- Edge :: One of the frame's thin top/right/bottom sides (7 px).
+- Hole :: The area inside the frame where windows live; rounded inner
+  corners, a soft shadow from the frame falls into it. Clicks there reach
+  the windows.
+- Strut :: An invisible surface that reserves the space of the strip or of
+  one edge for the compositor (a layer surface reserves one edge only).
+- Notch :: The OSD's shape: it drops out of the frame's top edge, centred
+  on the hole, and goes back after 1.4 s.
 - Bar button :: Something clickable on the bar, with hover styling and an
   optional tooltip. Usually opens a panel; the active one is highlighted.
 - Indicator :: A bar button that only shows something (icon, label,
@@ -20,7 +31,7 @@ live in AGENTS.md and the code.
   connected entry of =[outputs] primary=, else the first screen.
 - Panel :: What opens from a bar button: one surface with the bar that grows
   out of its button. Its shape follows from where it ends up (it joins the
-  screen edge when it reaches it). One panel is open at a time; Escape or an
+  frame's edge when it reaches it). One panel is open at a time; Escape or an
   outside click closes it; clicking another bar button switches to that
   panel.
 - Section :: A titled group inside a panel (e.g. "Devices").
@@ -45,8 +56,9 @@ live in AGENTS.md and the code.
   them. Not kept across UI restarts.
 - Do not disturb (DND) :: Notifications are kept in the history but don't
   pop up.
-- OSD :: The short card above the popups after a volume, microphone or
-  brightness change (or a screen capture event).
+- OSD :: The short notch out of the primary output's top edge after a
+  volume, microphone or brightness change (or a screen capture event):
+  icon and level, or a short message.
 - System monitor :: The bar's CPU / memory / temperature readout and its
   panel with live graphs (the last 90 seconds).
 - Screen toolkit :: The panel of screenshot, pin, analysis and screen

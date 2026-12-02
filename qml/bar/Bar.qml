@@ -1,86 +1,110 @@
 import QtQuick
+import QtQuick.Effects
+import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
+import qs.osd
 import qs.panels
 import qs.services
 import qs.theme
 
-// Vertical bar on the left edge of one screen.
+// The frame of one screen: the bar strip on the left plus thin edges at the
+// top, right and bottom, around a "hole" with rounded inner corners, and a
+// soft shadow from the frame into the hole. One layer surface over the whole
+// output: niri computes blur per surface, so the strip, the edges, an open
+// panel (PanelHost) and the OSD notch (Notch) share one backdrop, with no
+// seams. Anchored on all four edges and not exclusive; Struts reserve the
+// space. Input and blur: the frame (output minus the rounded hole) plus the
+// panel's and the notch's shapes; the hole and its shadow pass clicks through.
 PanelWindow {
     id: bar
 
     required property ShellScreen modelData
+    readonly property string output: modelData?.name ?? ""
+    // The frame is drawn (not hidden with `ui bar hide`).
+    readonly property bool frameShown: UiState.barVisible(output)
+    // The hole, in surface (= screen) coordinates.
+    // From the screen, not the window: the window's size follows its
+    // visibility, which follows the notch, which is laid out on the hole.
+    readonly property rect hole: Qt.rect(Theme.barWidth, Theme.frameEdge, Math.max(0, (modelData?.width ?? 0) - Theme.barWidth - Theme.frameEdge), Math.max(0, (modelData?.height ?? 0) - 2 * Theme.frameEdge))
 
     screen: modelData
-    visible: UiState.barVisible(modelData?.name ?? "")
+    // A hidden bar's surface stays for the notch alone (no frame).
+    visible: frameShown || notch.active
 
     anchors {
         top: true
         bottom: true
         left: true
+        right: true
     }
-    // The bar strip plus, while one is open on this output, its panel
-    // (drawn in this same surface, see PanelHost). The exclusive zone stays
-    // the strip.
-    implicitWidth: Theme.barWidth + panelHost.panelWidth
-    exclusionMode: ExclusionMode.Normal
-    exclusiveZone: Theme.barWidth
+    exclusionMode: ExclusionMode.Ignore
     color: "transparent"
     // The surface format is fixed when the window is created, which happens
     // before the backend's theme (and background_opacity) arrives. Always ask
     // for an alpha channel so later opacity changes can take effect.
     surfaceFormat.opaque: false
-    // Input: the strip and the panel's content (not its tails).
+    // Input: the frame and the panel's content (not its tails, not the
+    // notch). The same rounded hole as the blur, so the painted inner
+    // corners take input. While a panel is open here: the whole output,
+    // so a click outside it dismisses it (`outside`, below).
     mask: Region {
-        item: strip
+        Region {
+            width: bar.frameShown ? bar.width : 0
+            height: bar.frameShown ? bar.height : 0
 
+            Region {
+                x: bar.hole.x
+                y: bar.hole.y
+                width: bar.hole.width
+                height: bar.hole.height
+                radius: Theme.frameRadius
+                intersection: Intersection.Subtract
+            }
+        }
         RectRegion {
             rect: panelHost.inputRect
         }
+        Region {
+            width: panelHost.catchesOutside ? bar.width : 0
+            height: panelHost.catchesOutside ? bar.height : 0
+        }
     }
-    // Background blur (ext-background-effect, e.g. niri >= 26.04): the strip
-    // and the panel's exact shape, so one effect covers both. A niri layer
-    // rule can still disable it (`blur false`) or add xray.
+    // Background blur (ext-background-effect, e.g. niri >= 26.04): the
+    // frame and the exact shapes of the panel and the notch, so one effect
+    // covers them all (not the shadow). A niri layer rule can still disable
+    // it (`blur false`) or add xray. Each tail is its own square minus
+    // circle, so the circle can't cut into the frame or another shape.
     BackgroundEffect.blurRegion: Region {
         id: blur
 
         readonly property var parts: panelHost.blurParts
+        readonly property var notchParts: notch.blurParts
 
-        RectRegion {
-            rect: blur.parts?.tails[0].square ?? null
-        }
-        RectRegion {
-            rect: blur.parts?.tails[0].circle ?? null
-            shape: RegionShape.Ellipse
-            intersection: Intersection.Subtract
-        }
-        RectRegion {
-            rect: blur.parts?.tails[1].square ?? null
-        }
-        RectRegion {
-            rect: blur.parts?.tails[1].circle ?? null
-            shape: RegionShape.Ellipse
-            intersection: Intersection.Subtract
-        }
-        RectRegion {
-            rect: blur.parts?.tails[2].square ?? null
-        }
-        RectRegion {
-            rect: blur.parts?.tails[2].circle ?? null
-            shape: RegionShape.Ellipse
-            intersection: Intersection.Subtract
-        }
-        RectRegion {
-            rect: blur.parts?.tails[3].square ?? null
-        }
-        RectRegion {
-            rect: blur.parts?.tails[3].circle ?? null
-            shape: RegionShape.Ellipse
-            intersection: Intersection.Subtract
-        }
-        // After the circles, so none of them can cut into these.
         Region {
-            item: strip
+            width: bar.frameShown ? bar.width : 0
+            height: bar.frameShown ? bar.height : 0
+
+            Region {
+                x: bar.hole.x
+                y: bar.hole.y
+                width: bar.hole.width
+                height: bar.hole.height
+                radius: Theme.frameRadius
+                intersection: Intersection.Subtract
+            }
+        }
+        TailRegion {
+            part: blur.parts?.tails[0] ?? null
+        }
+        TailRegion {
+            part: blur.parts?.tails[1] ?? null
+        }
+        TailRegion {
+            part: blur.parts?.tails[2] ?? null
+        }
+        TailRegion {
+            part: blur.parts?.tails[3] ?? null
         }
         RectRegion {
             rect: blur.parts?.panel ?? null
@@ -89,20 +113,219 @@ PanelWindow {
             topRightRadius: blur.parts?.topRightRadius ?? 0
             bottomRightRadius: blur.parts?.bottomRightRadius ?? 0
         }
-        // Mid-slide, the panel parts overlap the strip (blurred anyway) and
-        // the compositor clips anything left of the surface.
+        TailRegion {
+            part: blur.notchParts?.tails[0] ?? null
+        }
+        TailRegion {
+            part: blur.notchParts?.tails[1] ?? null
+        }
+        RectRegion {
+            rect: blur.notchParts?.panel ?? null
+            topLeftRadius: 0
+            topRightRadius: 0
+            bottomLeftRadius: blur.notchParts?.bottomLeftRadius ?? 0
+            bottomRightRadius: blur.notchParts?.bottomRightRadius ?? 0
+        }
+    }
+
+    // A concave tail's blur: its square minus the circle its curve follows.
+    component TailRegion: Region {
+        id: tailRegion
+
+        property var part: null
+
+        RectRegion {
+            rect: tailRegion.part?.square ?? null
+        }
+        RectRegion {
+            rect: tailRegion.part?.circle ?? null
+            shape: RegionShape.Ellipse
+            intersection: Intersection.Subtract
+        }
     }
 
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
     WlrLayershell.namespace: "hf-shell-bar"
-    // Overlay while a panel is drawn (or still fading out), so it shows (and gets the keyboard)
-    // above a fullscreen window too; Top otherwise.
-    WlrLayershell.layer: panelHost.active ? WlrLayer.Overlay : WlrLayer.Top
+    // Overlay while a panel or the notch is drawn (or still animating out),
+    // so it shows (and a panel gets the keyboard) above a fullscreen window
+    // too; Top otherwise.
+    WlrLayershell.layer: panelHost.active || notch.active ? WlrLayer.Overlay : WlrLayer.Top
     // Keyboard only while a panel is open here (Escape closes it). Exclusive,
     // not on-demand: niri gives an on-demand surface focus only on a click.
     // Don't also bind `focusable`: it writes keyboardFocus (OnDemand/None).
     WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
+
+    // SVG path of the frame: the rect grown by `grow` on every side, minus
+    // the rounded hole (odd-even fill).
+    function framePath(grow: real): string {
+        const r = Theme.frameRadius, h = hole;
+        const x0 = h.x, y0 = h.y, x1 = h.x + h.width, y1 = h.y + h.height;
+        return `M ${-grow} ${-grow} H ${width + grow} V ${height + grow} H ${-grow} Z `
+            + `M ${x0 + r} ${y0} H ${x1 - r} A ${r} ${r} 0 0 1 ${x1} ${y0 + r} V ${y1 - r} A ${r} ${r} 0 0 1 ${x1 - r} ${y1} `
+            + `H ${x0 + r} A ${r} ${r} 0 0 1 ${x0} ${y1 - r} V ${y0 + r} A ${r} ${r} 0 0 1 ${x0 + r} ${y0} Z`;
+    }
+
+    // The frame, the panel shape and the notch, painted opaque in one layer
+    // that takes the effective alpha (Theme.panelBg) as a whole: where they overlap (a
+    // panel in a rounded inner corner, the notch on the edge) nothing blends
+    // twice.
+    Item {
+        anchors.fill: parent
+        // The effective alpha (theme colour alpha x background_opacity),
+        // applied once; the shapes inside are opaque.
+        opacity: Theme.panelBg.a
+        layer.enabled: Theme.panelBg.a < 1
+
+        // The shadow, first: the frame in black, shifted down and blurred.
+        // The opaque shapes above cover it, so it only shows in the hole,
+        // never under the translucent frame or a panel. Its alpha makes up
+        // for the layer's opacity. A static texture (panels are not in it;
+        // the notch while it shows).
+        Item {
+            anchors.fill: parent
+            visible: bar.frameShown
+
+            Item {
+                id: shadowShapes
+
+                anchors.fill: parent
+
+                Shape {
+                    y: Theme.frameShadowOffsetY
+                    width: parent.width
+                    height: parent.height
+
+                    ShapePath {
+                        fillColor: "black"
+                        fillRule: ShapePath.OddEvenFill
+                        strokeWidth: -1
+
+                        PathSvg {
+                            path: bar.framePath(4 * Theme.frameShadowBlur)
+                        }
+                    }
+                }
+
+                // The notch is part of the frame and casts the same shadow
+                // (re-rendered only while it shows).
+                Item {
+                    y: Theme.frameShadowOffsetY
+                    width: parent.width
+                    height: parent.height
+                    visible: notch.outline !== ""
+
+                    Shape {
+                        width: parent.width
+                        height: parent.height
+
+                        ShapePath {
+                            fillColor: "black"
+                            strokeWidth: -1
+
+                            PathSvg {
+                                path: notch.outline
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Not a hidden layer: a Shape in an invisible subtree isn't
+            // polished, so a changing path (the notch) never reached the
+            // texture. hideSource keeps the shapes visible but undrawn.
+            ShaderEffectSource {
+                id: shadowSource
+
+                anchors.fill: parent
+                sourceItem: shadowShapes
+                hideSource: true
+                visible: false
+            }
+
+            MultiEffect {
+                anchors.fill: parent
+                source: shadowSource
+                autoPaddingEnabled: false
+                blurEnabled: true
+                blur: 1
+                blurMax: Theme.frameShadowBlur
+                opacity: Math.min(1, Theme.frameShadowAlpha / Math.max(0.01, Theme.panelBg.a))
+            }
+        }
+
+        Shape {
+            anchors.fill: parent
+            visible: bar.frameShown
+            preferredRendererType: Shape.CurveRenderer
+
+            ShapePath {
+                fillColor: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)
+                fillRule: ShapePath.OddEvenFill
+                strokeWidth: -1
+
+                PathSvg {
+                    path: bar.framePath(0)
+                }
+            }
+        }
+
+        // The open panel's one shape (PanelHost): square on the bar side,
+        // rounded outer corners, concave tails into the bar and the edges.
+        Shape {
+            x: panelHost.x
+            y: panelHost.y
+            width: panelHost.panelWidth
+            height: panelHost.height
+            preferredRendererType: Shape.CurveRenderer
+            visible: panelHost.outline !== ""
+
+            ShapePath {
+                fillColor: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)
+                strokeWidth: -1
+
+                PathSvg {
+                    path: panelHost.outline
+                }
+            }
+        }
+
+        Shape {
+            preferredRendererType: Shape.CurveRenderer
+            visible: notch.outline !== ""
+
+            ShapePath {
+                fillColor: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)
+                strokeWidth: -1
+
+                PathSvg {
+                    path: notch.outline
+                }
+            }
+        }
+    }
+
+    // Outside clicks while a panel is open here (under the strip and the
+    // panel, which take their own clicks).
+    MouseArea {
+        id: outside
+
+        anchors.fill: parent
+        enabled: panelHost.catchesOutside
+        acceptedButtons: Qt.AllButtons
+        onClicked: PanelState.dismiss(PanelState.current?.gen ?? -1)
+    }
+
+    // Clicks on the panel that no control takes (padding, a header, content
+    // not yet revealed) stop here, above the outside catcher.
+    MouseArea {
+        x: panelHost.inputRect.x
+        y: panelHost.inputRect.y
+        width: panelHost.inputRect.width
+        height: panelHost.inputRect.height
+        enabled: panelHost.catchesOutside
+        acceptedButtons: Qt.AllButtons
+    }
 
     // Height of the bottom group; the apps and workspaces leave room for
     // it. On an output too short for the group and one row of apps it is
@@ -112,12 +335,13 @@ PanelWindow {
     readonly property bool bottomGroupShown: bar.height - workspaceApps.y - 4 - workspaces.height - 4 - bottomGroupHeight - 4 - (tray.visible ? 24 + tray.height : 0) >= Theme.buttonHeight
     readonly property real bottomGroupTop: bottomGroupShown ? bar.height - 4 - bottomGroupHeight : bar.height
 
-    Rectangle {
+    // The strip's content (painted by the frame above).
+    Item {
         id: strip
 
         width: Theme.barWidth
         height: bar.height
-        color: Theme.panelBg
+        visible: bar.frameShown
 
         Clock {
             id: clockButton
@@ -242,7 +466,17 @@ PanelWindow {
                 tray: tray.inspect()
             }),
         layer: () => ["background", "bottom", "top", "overlay"][bar.WlrLayershell.layer] ?? String(bar.WlrLayershell.layer),
-        keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus)
+        keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus),
+        notch: notch,
+        notchTransitions: () => notch.transitions,
+        frame: () => ({
+                shown: bar.frameShown,
+                edge: Theme.frameEdge,
+                radius: Theme.frameRadius,
+                hole: { x: bar.hole.x, y: bar.hole.y, width: bar.hole.width, height: bar.hole.height },
+                // What takes input: the frame and an open panel's content.
+                inputParts: (bar.frameShown ? ["frame"] : []).concat(panelHost.inputRect.width > 0 ? ["panel"] : [], panelHost.catchesOutside ? ["outside"] : [])
+            })
     }
     Component.onDestruction: {
         if (UiState.barWidgets[modelData?.name]?.workspaces === workspaces)
@@ -252,8 +486,9 @@ PanelWindow {
     PanelHost {
         id: panelHost
 
-        x: Theme.barWidth
-        height: bar.height
+        x: bar.hole.x
+        y: bar.hole.y
+        height: bar.hole.height
         screen: bar.modelData
         buttons: ({
                 clock: clockButton,
@@ -266,5 +501,22 @@ PanelWindow {
                 sysmon: sysmonButton,
                 tray: tray.buttonFor(TrayMenu.item)
             })
+    }
+
+    // The OSD notch, on the primary output only; from the top edge, or from
+    // the top of the screen when the frame is hidden.
+    Notch {
+        id: notch
+
+        anchors.fill: parent
+        shown: Osd.current !== null && bar.output === (Quickshell.screens.find(s => s.name === Backend.primaryOutput) ?? Quickshell.screens[0])?.name
+        originX: bar.frameShown ? bar.hole.x : 0
+        originY: bar.frameShown ? bar.hole.y : 0
+        length: bar.frameShown ? bar.hole.width : (bar.modelData?.width ?? 0)
+    }
+
+    Struts {
+        screen: bar.modelData
+        shown: bar.frameShown
     }
 }

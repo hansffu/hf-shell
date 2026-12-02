@@ -96,10 +96,12 @@ What is kept where:
   notification is open; the history then shows the app icon.
 
 The OSD shows volume and microphone changes of the default devices (not a
-switch of the default) and screen brightness, above the popups for 1.4 s.
+switch of the default) and screen brightness for 1.4 s, as a notch out of the
+primary output's top edge (drawn in the frame's `hf-shell-bar` surface, also
+while the bar is hidden; above fullscreen windows while it shows).
 Brightness follows the first `/sys/class/backlight` device with a maximum,
 via inotify and kernel uevents (a device that appears later is picked up).
-The popup surface's layer namespace is `hf-shell-notifications`.
+The popup surface's layer namespace is `hf-shell-notifications` (popups only).
 
 ## System monitor
 
@@ -186,7 +188,7 @@ background_opacity = 0.8
 
 Colours are 6 or 8 hex digits (`RRGGBB` or `RRGGBBAA`); the `#` is optional. If any colour is invalid the whole theme falls back to the defaults and a warning is logged.
 
-`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. The bar asks the compositor to blur behind it (ext-background-effect, niri ≥ 26.04); panels are drawn inside the bar's surface, and the requested blur follows their exact shape (curved joins included), so bar and panel always share one blur. Configure it with a niri layer rule matching `^hf-shell-bar$`: `background-effect { blur false }` turns it off, `xray`, `noise` and `saturation` apply to bar and panels alike. While a panel is open, a transparent full-screen surface with namespace `hf-shell-scrim` catches outside clicks; don't blur it.
+`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. The bar is part of a frame around each screen: the strip on the left plus 7 px edges at the top, right and bottom, around a hole with 12 px rounded inner corners and a soft shadow into the hole. The frame is one full-output layer surface (`hf-shell-bar`, not exclusive); four invisible 1 px surfaces with namespace `hf-shell-strut` reserve the strip and the edges (windows get the hole), so no niri `struts` setting is needed. The frame asks the compositor to blur behind it (ext-background-effect, niri ≥ 26.04): the frame minus the hole, plus the exact shapes of an open panel and the OSD notch, which are drawn inside the same surface (curved joins included), so they always share one blur. Configure it with a niri layer rule matching `^hf-shell-bar$`: `background-effect { blur false }` turns it off, `xray`, `noise` and `saturation` apply to frame, panels and notch alike. Don't match `hf-shell-strut` with a blur or shadow rule (nothing is drawn there). While a panel is open, the bar's surface takes the clicks outside it on its output, and a transparent full-screen surface with namespace `hf-shell-scrim` catches them on the other outputs; don't blur it. With niri's own window gaps and `geometry-corner-radius`, pick values that look right next to the 12 px hole.
 
 For Stylix/Home Manager, generate the color roles from `config.lib.stylix.colors` and set the opacity in the same file.
 

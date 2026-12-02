@@ -75,7 +75,10 @@ Singleton {
             bluetooth: BluetoothStatus.inspect(),
             power: PowerStatus.inspect(),
             audio: AudioStatus.inspect(),
-            osd: Osd.inspect(),
+            // Where the OSD shows: the output whose frame draws the notch.
+            osd: Osd.current ? Object.assign(Osd.inspect(), {
+                output: Quickshell.screens.map(screen => screen.name).find(name => UiState.barWidgets[name]?.notch?.shown) ?? null
+            }) : null,
             osdShown: Osd.shownCount,
             screenToolkit: ScreenToolkit.inspect(),
             notifications: Object.assign(Notifications.inspect(), {
@@ -86,7 +89,8 @@ Singleton {
                     layer: ["background", "bottom", "top", "overlay"][UiState.popupWindow.WlrLayershell.layer] ?? null,
                     namespace: UiState.popupWindow.WlrLayershell.namespace,
                     // Input regions: one per visible notification card.
-                    inputRects: UiState.popupWindow.cardRects.length
+                    inputRects: UiState.popupWindow.cardRects.length,
+                    rect: UiState.popupWindow.rect
                 } : null
             }),
             panel: PanelState.current,
@@ -109,7 +113,10 @@ Singleton {
                 settled: PanelState.window.settled,
                 blurParts: PanelState.window.blurParts,
                 tail: PanelState.window.tail,
-                contentTop: PanelState.window.contentTop,
+                // Content top on the screen; `drawn`/`transition` are in the
+                // panel host's coordinates (the frame's hole, from originY).
+                contentTop: PanelState.window.originY + PanelState.window.contentTop,
+                originY: PanelState.window.originY,
                 contentHeight: PanelState.window.contentHeight,
                 contentWidth: PanelState.window.contentWidth,
                 // The one drawn shape (canonical geometry) and the transition.
@@ -129,6 +136,10 @@ Singleton {
                 shapes: UiState.barWidgets[screen.name]?.panels ? (UiState.barWidgets[screen.name].panels.outline !== "" ? 1 : 0) : null,
                 keyboardFocus: UiState.barWidgets[screen.name]?.keyboardFocus?.() ?? null,
                 layer: UiState.barWidgets[screen.name]?.layer?.() ?? null,
+                frame: UiState.barWidgets[screen.name]?.frame?.() ?? null,
+                notch: UiState.barWidgets[screen.name]?.notch?.inspect() ?? null,
+                // The last notch open/close: start offset, geometry samples.
+                notchTransitions: UiState.barWidgets[screen.name]?.notchTransitions?.() ?? null,
                 transition: UiState.barWidgets[screen.name]?.panels?.inspectTransition() ?? null,
                 panels: UiState.barWidgets[screen.name]?.panels?.inspectPanels() ?? [],
                 buttons: UiState.barWidgets[screen.name]?.buttons?.() ?? null

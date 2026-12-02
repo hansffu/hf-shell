@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
 import qs.services
@@ -12,16 +11,19 @@ import "PanelGeometry.js" as Geo
 // computes background effects (blur, xray) per surface, so a separate panel
 // surface got its own blur, sampled from whatever was behind it (a window),
 // while the bar's came from the wallpaper, with a hard edge between them.
-// One surface gives one effect. The bar widens while a panel is drawn (its
-// exclusive zone stays the bar strip), takes the keyboard (Escape), and
-// limits input and blur to the strip plus the panel's shape (`inputRect`,
-// `blurParts`, in bar coordinates).
+// One surface gives one effect. The bar (the whole-output frame surface)
+// takes the keyboard while a panel is drawn (Escape), and
+// limits input and blur to the frame plus the panel's shape (`inputRect`,
+// `blurParts`, in surface coordinates). The host covers the frame's hole
+// (below the top edge, above the bottom one), so a panel at a screen edge
+// joins the frame's edge.
 //
 // Not an xdg popup either: a grabbing popup needs an input serial, so it
-// can't be opened from the CLI or a keybinding. Outside clicks hit a
-// transparent "scrim" window on every output while any panel is open; it
-// leaves the bar strip free (another bar button switches panels with one
-// click) and has a hole where the panel takes input.
+// can't be opened from the CLI or a keybinding. While a panel is open, the
+// bar takes input on its whole output and dismisses on a click outside the
+// panel and the strip (another bar button switches panels with one click);
+// the other outputs get a transparent "scrim" window that leaves their
+// strip free.
 //
 // One shape is drawn per bar (`drawn`, PanelGeometry's canonical geometry)
 // and the host animates it: open grows it out of the button (the anchor),
@@ -75,9 +77,10 @@ Item {
         return panel ? Geo.normalize(panel.placed, height) : null;
     }
     readonly property string outline: Geo.outline(drawn)
-    readonly property var blurParts: Geo.blurParts(drawn, x)
+    readonly property var blurParts: Geo.blurParts(drawn, x, y)
     readonly property bool settled: panel !== null && mode === ""
-    // Where the open panel takes input, in bar coordinates: the drawn rect
+    // Where the open panel takes input, in surface (= screen) coordinates
+    // (the bar and the scrim use it): the drawn rect
     // clipped to its content (nothing while closing). A click there on
     // content that is still invisible is absorbed, not a dismissal.
     readonly property rect inputRect: {
@@ -85,7 +88,7 @@ Item {
             return Qt.rect(0, 0, 0, 0);
         const top = Math.max(panel.contentTop, Math.round(drawn.top));
         const bottom = Math.min(panel.contentTop + panel.contentHeight, Math.round(drawn.bottom));
-        return Qt.rect(x, top, Math.round(Math.min(drawn.w, panel.contentWidth)), Math.max(0, bottom - top));
+        return Qt.rect(x, y + top, Math.round(Math.min(drawn.w, panel.contentWidth)), Math.max(0, bottom - top));
     }
     // Extra width the bar needs: the drawn shape stays within the larger
     // transition endpoint (squeeze and melting tails only shrink it), so
@@ -392,18 +395,22 @@ Item {
         }
     }
 
-    // Outside-click catcher.
+    // A panel is open on this bar: the bar takes input on the whole output
+    // (Bar.qml), so a click outside the panel dismisses it there.
+    readonly property bool catchesOutside: currentKey !== "" && UiState.barVisible(screen?.name ?? "")
+
+    // Outside-click catcher on the other outputs (and this one while its bar
+    // is hidden). On the panel's own output the bar surface itself catches
+    // outside clicks: an input hole in a separate surface above the bar
+    // only reached the compositor with the scrim's next frame, so it went
+    // stale when the panel changed size.
     Variants {
-        model: host.current !== null ? [host.current.gen] : []
+        model: host.current !== null && !host.catchesOutside ? [host.current.gen] : []
 
         PanelWindow {
             id: scrim
 
             required property int modelData
-            // The open panel when it is on this output: the scrim shares the
-            // Overlay layer with the bar, so it leaves a hole where the panel
-            // takes input.
-            readonly property var panel: PanelState.window?.screen === host.screen ? PanelState.window : null
 
             screen: host.screen
             anchors {
@@ -417,20 +424,6 @@ Item {
             exclusionMode: ExclusionMode.Ignore
             color: "transparent"
             surfaceFormat.opaque: false
-            mask: Region {
-                width: scrim.width
-                height: scrim.height
-
-                RectRegion {
-                    intersection: Intersection.Subtract
-                    rect: scrim.panel ? {
-                        x: scrim.panel.inputRect.x - scrim.margins.left,
-                        y: scrim.panel.inputRect.y,
-                        width: scrim.panel.inputRect.width,
-                        height: scrim.panel.inputRect.height
-                    } : null
-                }
-            }
 
             // New namespace; no blur rule should match it.
             WlrLayershell.namespace: "hf-shell-scrim"
@@ -447,23 +440,8 @@ Item {
         }
     }
 
-    // The one shape: same colour as the bar strip, square on the bar side,
-    // rounded outer corners, concave tails into the bar and the screen edge.
-    Shape {
-        width: host.panelWidth
-        height: host.height
-        preferredRendererType: Shape.CurveRenderer
-        visible: host.outline !== ""
-
-        ShapePath {
-            fillColor: Theme.panelBg
-            strokeWidth: -1
-
-            PathSvg {
-                path: host.outline
-            }
-        }
-    }
+    // The one shape is painted by the bar (Bar.qml, `outline` in this
+    // item's coordinates), together with the frame, as one translucent layer.
 
     // Content, one per opening (see `openings`).
     Repeater {
@@ -480,7 +458,11 @@ Item {
             readonly property int gen: parseInt(key.split("#")[1])
             readonly property ShellScreen screen: host.screen
             readonly property Item button: host.buttons[name] ?? null
+            // The panels' "screen" is the frame's hole: tails into the screen
+            // edge join the frame's top/bottom edge. Geometry is in host
+            // coordinates (y from the hole's top, `originY` on screen).
             readonly property int screenHeight: host.height
+            readonly property int originY: host.y
             readonly property int tail: Theme.panelTail
             readonly property int contentWidth: loader.implicitWidth
             readonly property int contentHeight: Math.min(loader.implicitHeight, screenHeight)
@@ -491,7 +473,7 @@ Item {
             // button's height changes): mapToItem() is not a live binding to
             // the button's scene position, so a bar relayout while the panel
             // is open does not move it.
-            readonly property real anchorY: button ? button.mapToItem(null, 0, button.height / 2).y : screenHeight / 2
+            readonly property real anchorY: button ? button.mapToItem(host, 0, button.height / 2).y : screenHeight / 2
             // Top of the content in screen coordinates: centred on the anchor,
             // kept on screen, and snapped to an edge when a tail into the bar
             // would not fit between the panel and that edge.

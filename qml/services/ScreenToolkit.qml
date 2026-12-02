@@ -131,7 +131,7 @@ Singleton {
     function inspect(): var {
         return {
             record: recordState,
-            pins: pins.map(p => ({ title: p.title, output: p.screen?.name ?? null, loaded: p.loaded }))
+            pins: pins.map(p => ({ title: p.title, output: p.screen?.name ?? null, loaded: p.loaded, close: p.closeTarget() }))
         };
     }
 

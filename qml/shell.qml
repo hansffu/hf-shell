@@ -17,9 +17,10 @@ ShellRoot {
         Bar {}
     }
 
-    // Notification popups and the OSD on the primary output, only while shown.
+    // Notification popups on the primary output, only while shown (the OSD
+    // is the notch in the primary bar's frame).
     LazyLoader {
-        active: Notifications.popups.length > 0 || Osd.current !== null
+        active: Notifications.popups.length > 0
 
         Popups {}
     }

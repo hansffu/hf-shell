@@ -73,6 +73,18 @@ Singleton {
     readonly property int panelBlobNear: 70
     readonly property int panelBlobFar: 516
 
+    // The frame (Bar): the strip plus thin top/right/bottom edges around a
+    // "hole" with rounded inner corners, and a soft shadow from the frame
+    // into the hole (agreed on a mock with the user, M5b).
+    readonly property int frameEdge: 7
+    readonly property int frameRadius: 12
+    readonly property int frameShadowBlur: 10
+    readonly property int frameShadowOffsetY: 4
+    readonly property real frameShadowAlpha: 0.45
+    // The OSD notch: content size below the top edge.
+    readonly property int notchWidth: 360
+    readonly property int notchDepth: 54
+
     function apply(theme: var): void {
         const c = theme.colors;
         bg = c.bg;

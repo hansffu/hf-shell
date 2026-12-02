@@ -5,12 +5,11 @@ import qs.panels
 import qs.services
 import qs.theme
 
-// Notification popups (and, above them, the OSD card) on the primary output:
-// top-right, overlay layer, not exclusive, 1.5rem from the edges. Only the
-// notification cards take input (not the gaps, not the OSD: clicks pass
-// through to the app behind). A stack taller than the output is cut at the
-// bottom, so the OSD and the newest cards stay on screen (the centre has the
-// rest). Created while there is something to show (shell.qml).
+// Notification popups on the primary output: top-right, overlay layer, not
+// exclusive, 1.5rem from the edges. Only the cards take input (not the
+// gaps). A stack taller than the output is cut at the bottom, so the newest
+// cards stay on screen (the centre has the rest). Created while there is
+// something to show (shell.qml). The OSD is the frame's notch (osd/Notch).
 PanelWindow {
     id: root
 
@@ -74,6 +73,14 @@ PanelWindow {
     WlrLayershell.namespace: "hf-shell-notifications"
     WlrLayershell.layer: WlrLayer.Overlay
 
+    // The window on the screen (output-local, logical), for `ui inspect`.
+    readonly property var rect: ({
+            x: Math.round((screen?.width ?? 0) - margins.right - width),
+            y: Math.round(margins.top),
+            width: Math.round(width),
+            height: Math.round(height)
+        })
+
     // A point in the window as screen (output-local, logical) coordinates.
     function screenPoint(p: var): var {
         return { x: Math.round((screen?.width ?? 0) - margins.right - width + p.x), y: Math.round(margins.top + p.y) };
@@ -135,11 +142,6 @@ PanelWindow {
             id: column
 
             spacing: 12
-
-            OsdCard {
-                visible: Osd.current !== null
-                state: Osd.current
-            }
 
             Repeater {
                 id: repeater

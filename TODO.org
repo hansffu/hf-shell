@@ -15,6 +15,7 @@ infrastructure. "Depends:" lists hard prerequisites.
 5. M6 CLI/keyboard commands grow with each feature; finish the set here.
 6. M7 New features (launcher, Goblins, morphing panels) — after M1 panels exist.
 7. M8 Quality and cut-over (nix-dots switches its flake input).
+Redesign M5b (frame bar, notch OSD) was pulled in ahead of M6 at the user's request.
 
 * DONE M0 Foundations (Phase 1)                                       :infra:
 - [X] Branch =quickshell=, tag =ags-final=, AGS sources removed (=scripts/screen-toolkit= kept)
@@ -305,6 +306,45 @@ Depends: M2 (window presence), M3 tray (fallback)
 - [ ] Fallback when unreadable: max number parsed from Slack tray items + window titles (patterns: "(N)", "N unread|notifications|mentions|messages|new items", reverse order, bare "unread" = 1, "no|0 unread" = 0; tray text with "unread"+"notification" when a Slack window exists)
 - [ ] Badge (primary pill, > 0), tooltip per workspace "Name: N unread, M highlights" or "Slack: N unread"
 - [ ] Click: focus Slack window, else activate Slack tray item; icon from desktop entry "slack"
+
+* TODO M5b Frame bar and notch OSD (redesign)                              :new:
+User request (2026-12-01): the bar wraps around the whole screen as a thin
+frame with rounded inner corners; the OSD drops out of the top edge like a
+notch. Design agreed on an interactive mock
+(https://claude.ai/artifact/XGcN94NktW4mfJm6Hehq8L, user-only link).
+Agreed values: left strip unchanged (=Theme.barWidth= 36, same buttons);
+top/right/bottom edge 7 px; inner corner radius 12 px; soft shadow from the
+frame onto the hole (black, blur ~10, offset y +4, alpha ~0.45); no border.
+Colour = the bar's (=Theme.panelBg=, so =background_opacity= applies).
+Changes the external contract "bar anchored left/top/bottom": update
+AGENTS.md, README and nix-dots notes in the same change.
+** DONE Frame surface                                                       :new:
+- [X] One =hf-shell-bar= surface per output draws strip + edges + shadow (one surface = one niri blur backdrop, no seams; same reason panels live in it). Anchored on all four edges, =ExclusionMode.Ignore=; panels keep drawing in it (=PanelHost=), no more widening
+- [X] Space reservation: a layer surface reserves one edge, so add invisible strut surfaces (left 36, top/right/bottom 7; no input, no blur, own namespace e.g. =hf-shell-strut=, documented). Alternative niri =struts= rejected: needs nix-dots config and breaks on other compositors/e2e sway
+- [X] Input mask: strip + edges + open panel content; the hole (and the shadow in it) passes clicks to windows
+- [X] =BackgroundEffect.blurRegion=: full output minus the rounded hole (Region subtract with radius), plus the panel shape as today; not the shadow
+- [X] Theme metrics: =frameEdge= 7, =frameRadius= 12, =frameShadow*= (no config keys in this milestone; see Later)
+- [X] =ui bar hide/show= hides frame and struts together; multi-monitor: frame on every output; bar layout (bottom group) unchanged
+- [X] =ui inspect= =bars[].frame= ={shown, edge, radius, hole: rect, inputParts}=
+- [X] Outside clicks on the panel's own output: the bar's mask grows to the whole output while a panel is open (dismiss MouseArea under strip and panel); the scrim only on other outputs. Found in e2e: the scrim's input hole went stale when the open panel changed size (a transparent surface doesn't redraw, so the new input region was never committed) :new:
+- [X] Frame, panel shape and notch painted opaque in one layer with =background_opacity= as layer opacity (no double blend in the rounded corners); the shadow in the same layer under them, so it only shows in the hole :new:
+** DONE Notch OSD                                                           :new:
+- [X] OSD moves from =notifications/Popups.qml= into the frame surface of the primary output, centred on the top edge (centre of the hole's width)
+- [X] Shape: the panel shape language turned to the top edge: square into the edge, rounded bottom corners, concave =Theme.panelTail= tails into the edge; ~360x(edge+54) px open. Slides down at full size out of the edge (=Theme.panelOpenMs=) / back up behind it (=panelCloseMs=), shape intact, content cut at the edge (user follow-up 2026-12-02; replaced grow/shrink). Geometry next to =panels/PanelGeometry.js=, drawn like =PanelHost= (one shape with the frame, blur region follows it)
+- [X] Content: existing OsdCard states (volume/mic/brightness/label-only) re-laid out horizontally: icon, level bar, value; 1400 ms timeout and replace/restart semantics unchanged; takes no input
+- [X] Above fullscreen: raise the frame surface to Overlay while the notch is out (as for panels); confirmed by the user 2026-12-01
+- [X] =ui inspect= =osd.output=, =bars[].notch= ={mode, progress, settled, drawn}=, =bars[].notchTransitions= (last open/close: start offset, geometry samples); the notch casts the frame's shadow
+- [X] Hidden primary bar (user, 2026-12-02): the notch still shows alone, hanging from the top of the screen, centred on it :new:
+** DONE Notification popups                                                 :new:
+- [X] Popups stay in =hf-shell-notifications=, untouched (user, 2026-12-01: "don't touch normal notifications now"): same place and margins; only the OSD card leaves =Popups.qml=
+- [X] The namespace contract for =hf-shell-notifications= now covers popups only (README/AGENTS)
+** TODO Tests and checks
+- [X] e2e: frame pixels on all four edges and the rounded hole corner over the wallpaper; the shadow darkens the wallpaper just inside the top edge; struts reserve space (sway workspace rect = output minus 36/7/7/7); clicks in the hole reach windows (a floated pin's close button under the shadow); notch open/closed via =ui inspect= + a pixel at top centre; volume OSD still triggers end-to-end. Update existing bar/panel/OSD checks for the new geometry; snapshots inspected
+- [ ] Manual check (user, real niri): blur over frame + notch has no seams; =geometry-corner-radius= / gaps in nix-dots look right next to the 12 px hole; fullscreen behaviour
+- [ ] nix-dots notes still pending (no checkout here; the user's): layer rules match =^hf-shell-bar$= (frame, panels, notch: blur/xray), nothing should match =^hf-shell-strut$= or =^hf-shell-scrim$=; =^hf-shell-notifications$= is popups only now (move any OSD-specific rule to the bar)
+- [X] Review round 1 fixes: clicks on panel padding no longer dismiss (absorber over =inputRect=); RRGGBBAA themes blend once (opaque fills, effective alpha on the group); the notch casts the shadow (=ShaderEffectSource= source); the notch content fades out on close (=closeFrom=) :new:
+** TODO Later (frame)
+- [ ] =[appearance]= config keys for edge, radius, border (off/colour) and shadow (off/soft/deep, colour): the mock had pickers for all of them
 
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls
