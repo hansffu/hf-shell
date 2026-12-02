@@ -990,7 +990,7 @@ check "...in the frame's input" ui_field_is '.bars[0].frame.inputParts | index("
 check "history: newest first, unread" ui_field_is '.notifications | "\(.unread)|\(.records | map(.summary) | join(","))"' '3|Disk almost full,Build finished again,Low priority'
 check "...popups settled" wait_for 5 ui_field_is .notifications.settled true
 frame_shot 14a-notification-popups "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 480 * s, 520 * s, (w - 480) * s }')"
-check "the container is drawn in the bar colour (padding beside a card)" wait_for 5 container_pixel_is '"\(.x + 4) \(.y + .height / 2 | floor)"' 305020
+check "the container is drawn in the bar colour (padding beside a card)" wait_for 5 container_pixel_is '"\(.x + 1) \(.y + .height / 2 | floor)"' 305020
 check "...its tail into the top edge, left of it" wait_for 5 container_pixel_is '"\(.x - 3) \(.y + 2)"' 305020
 check "...its tail into the right edge, below it" wait_for 5 container_pixel_is "\"$((logical_width - edge - 2)) \\(.y + .height + 3)\"" 305020
 check "...the hole beyond the tails" wait_for 5 container_pixel_is '"\(.x - 40) \(.y + 40)"' "$wallpaper"

@@ -12,7 +12,7 @@ import qs.widgets
 // app name → "Notification") and body (plain text), at most 3 lines each;
 // actions stacked below, `default` left out: clicking the card invokes it.
 // The owner decides what close does (`closeClicked`). `flat` (the popups'
-// container): a lighter rounded row without its own shadow or border, the
+// container): an opaque rounded row with a compact shadow, the
 // urgency as a short bar inside the left edge, the countdown along the
 // bottom.
 Item {
@@ -52,19 +52,24 @@ Item {
     }
 
     RectangularShadow {
-        visible: !card.flat
         anchors.fill: background
-        offset.y: 6
-        blur: 18
+        radius: background.radius
+        offset.y: card.flat ? Theme.popupCardShadowOffsetY : 6
+        blur: card.flat ? Theme.popupCardShadowBlur : 18
         spread: 0
-        color: Qt.rgba(0, 0, 0, 0.38)
+        color: card.flat ? Theme.popupCardShadow : Qt.rgba(0, 0, 0, 0.38)
     }
 
     Rectangle {
         id: background
 
         anchors.fill: parent
-        color: card.flat ? Theme.withAlpha(card.hovered ? Theme.shade(Theme.surface, 1.4) : Theme.surfaceRaised, Theme.raisedOpacity) : card.hovered ? Theme.surfaceHover : Theme.bg
+        color: {
+            const fill = card.flat
+                ? (card.hovered ? Theme.shade(Theme.surface, 1.4) : Theme.surfaceRaised)
+                : (card.hovered ? Theme.surfaceHover : Theme.bg);
+            return Qt.rgba(fill.r, fill.g, fill.b, 1);
+        }
         radius: card.flat ? 12 : 0
         border.width: card.flat ? 0 : 1
         border.color: Qt.rgba(0, 0, 0, 0.18)

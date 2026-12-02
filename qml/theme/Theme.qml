@@ -81,6 +81,9 @@ Singleton {
     readonly property int frameShadowBlur: 10
     readonly property int frameShadowOffsetY: 4
     readonly property real frameShadowAlpha: 0.45
+    readonly property int popupCardShadowBlur: 8
+    readonly property int popupCardShadowOffsetY: 1
+    readonly property color popupCardShadow: Qt.rgba(0, 0, 0, 0.45)
     // The OSD notch: content size below the top edge.
     readonly property int notchWidth: 360
     readonly property int notchDepth: 54

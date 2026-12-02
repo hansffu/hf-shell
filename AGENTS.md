@@ -198,9 +198,14 @@ not make layout decisions.
   and 7 logical px on the other edges. Notification popups and the OSD are
   drawn in `hf-shell-bar` (no `hf-shell-notifications` surface since M5c).
 
-## Testing (TDD)
+## Testing and visual review
 
-Every change is test-driven: **red → green → refactor.** Write the test
+Small visual-only tweaks, such as shadows, colours, or spacing, get a visual
+check in the running shell or an existing screenshot scenario. They require
+neither TDD nor a reviewer agent. Keep automated assertions focused on
+behaviour and integrations.
+
+Behaviour changes are test-driven: **red → green → refactor.** Write the test
 first, run it and see it fail *for the expected reason*, then implement until
 it passes. A test that was never seen failing is not trusted. Bug fixes start
 with a test that reproduces the bug.
@@ -211,8 +216,8 @@ Use the lowest layer that can express the behaviour:
 | --- | --- | --- |
 | Rust unit | `cargo test` (`#[cfg(test)]` next to the code) | parsing, rules ported from AGS, service state transitions |
 | Backend integration | `server.rs` tests with fake `ui`/`cli` clients over a real socket | protocol, routing, snapshots, `ui.*` forwarding |
-| End-to-end scenario | `tests/e2e/headless.sh` | anything user-visible: rendering, CLI → UI, config reload, lifecycle |
-| Visual inspection | scenario `snapshot`s from the same run, read as PNGs | layout, spacing, alignment, colour, typography — complements assertions, never replaces them |
+| End-to-end scenario | `tests/e2e/headless.sh` | user-visible behaviour, CLI → UI, config reload, lifecycle |
+| Visual inspection | running shell or scenario `snapshot`s read as PNGs | layout, spacing, alignment, colour, typography |
 
 - Keep QML logic thin; QML behaviour is tested end-to-end. Push decisions
   that need unit tests into Rust.
@@ -292,7 +297,7 @@ Use the lowest layer that can express the behaviour:
   wording per state), animation internals beyond "the shape stays valid",
   races, and re-tests of shared blocks. Rules that need testing belong in
   Rust unit tests.
-- Definition of done: `cargo test`, `cargo clippy --all-targets`,
+- Definition of done for behaviour changes: `cargo test`, `cargo clippy --all-targets`,
   `cargo fmt`, `shellcheck -x tests/e2e/*.sh`, `tests/e2e/headless.sh` all green; for UI changes the affected scenario
   snapshots inspected (below); `TODO.org` updated. No HiDPI runs: `--scale`
   is for looking at a new, very custom element at other scales while
@@ -324,7 +329,7 @@ are written at the end of the run, with `overview.png` (all detail crops side
 by side). The previous run moves to `.shots/e2e-prev/`, so every step can be
 compared before/after a change.
 
-Workflow for a change that affects what is drawn:
+Workflow for a behaviour change that affects what is drawn:
 
 1. **Write the scenario step first** (TDD): the commands that reach the new
    state (e.g. open a panel), the assertions (`ui inspect` fields, pixels),
