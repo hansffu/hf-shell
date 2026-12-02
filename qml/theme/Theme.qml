@@ -45,8 +45,8 @@ Singleton {
     readonly property color dangerBgHover: withAlpha(danger, 0.24)
 
     // Metrics (1rem = 16px in the AGS stylesheet).
-    // 1.5x the AGS bar (24 px), by request; buttons span the bar width.
-    readonly property int barWidth: 36
+    // The strip width is in logical pixels; buttons span the strip.
+    readonly property int barWidth: 40
     readonly property int buttonHeight: 28
     readonly property int radius: 4
     readonly property int fontSize: 12

@@ -264,20 +264,23 @@ check "UI connects to the backend" ui_connected
 check "ui ping reaches QML and sees HEADLESS-1" ping_sees_output
 # 0.7 * 21242b + 0.3 * 5b4a8a = 322f47: the bar blends with what is behind it.
 check "bar uses the configured palette and opacity" wait_for 10 bar_pixel_near 322f47
-check "bar is 36 px wide (1.5x the AGS 24 px)" ui_field_is '.bars[0].width' 36
-check "bar is drawn 36 px wide" pixel_near 35 $((logical_height - 20)) 322f47
+strip_width=40
+check "bar is $strip_width px wide" ui_field_is '.bars[0].width' "$strip_width"
+check "bar is drawn $strip_width px wide" pixel_near $((strip_width - 1)) $((logical_height - 20)) 322f47
 # The frame (M5b): the strip plus thin top/right/bottom edges around a hole
 # with rounded inner corners, one surface; a soft shadow falls into the hole.
 edge=7
-hole_cx=$((36 + (logical_width - 36 - edge) / 2))
-check "frame: inspect reports edge, radius and the hole" wait_for 5 ui_field_is '.bars[0].frame | "\(.edge) \(.radius) \(.hole.x) \(.hole.y) \(.hole.width) \(.hole.height)"' "$edge 12 36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
+hole_width=$((logical_width - strip_width - edge))
+hole_height=$((logical_height - 2 * edge))
+hole_cx=$((strip_width + hole_width / 2))
+check "frame: inspect reports edge, radius and the hole" wait_for 5 ui_field_is '.bars[0].frame | "\(.edge) \(.radius) \(.hole.x) \(.hole.y) \(.hole.width) \(.hole.height)"' "$edge 12 $strip_width $edge $hole_width $hole_height"
 check "frame: top edge drawn in the bar colour" pixel_near "$hole_cx" 3 322f47
 check "...right edge" pixel_near $((logical_width - 3)) $((logical_height / 2)) 322f47
 check "...bottom edge" pixel_near "$hole_cx" $((logical_height - 3)) 322f47
-check "...the hole's inner corner is rounded (filled outside the arc)" pixel_near 37 $((edge + 1)) 322f47
+check "...the hole's inner corner is rounded (filled outside the arc)" pixel_near $((strip_width + 1)) $((edge + 1)) 322f47
 check "...the shadow darkens the wallpaper just inside the top edge" pixel_darker "$hole_cx" $((edge + 3)) "$wallpaper"
 check "...deep in the hole: the wallpaper" pixel_is "$hole_cx" $((logical_height / 2)) "$wallpaper"
-check "struts reserve the strip and the edges (no more)" wait_for 5 workspace_rect_is "36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
+check "struts reserve the strip and the edges (no more)" wait_for 5 workspace_rect_is "$strip_width $edge $hole_width $hole_height"
 snapshot 01-startup "$(awk -v s="$snap_scale" -v w="$logical_width" -v h="$logical_height" 'BEGIN { printf "%dx%d+0+0", w * s, h * s }')"
 check "second instance is refused (exit 1)" exits_with 1 timeout 5 "$bin" run
 
@@ -351,11 +354,11 @@ check "...and its struts" wait_for 5 workspace_rect_is "0 0 $logical_width $logi
 hf bar show >/dev/null || true
 check "bar show brings it back" wait_for 5 bar_pixel_is 305020
 check "...with its edges" wait_for 5 pixel_is "$hole_cx" 3 305020
-check "...and struts" wait_for 5 workspace_rect_is "36 $edge $((logical_width - 36 - edge)) $((logical_height - 2 * edge))"
+check "...and struts" wait_for 5 workspace_rect_is "$strip_width $edge $hole_width $hole_height"
 
 # --- Panels -----------------------------------------------------------------
 # Inside the panel (right of the bar, below its top edge) vs the wallpaper.
-panel_x=42 # inside the panel padding, right of the bar
+panel_x=$((strip_width + 6)) # inside the panel padding, right of the bar
 panel_y=120
 panel_crop=$(awk -v s="$snap_scale" 'BEGIN { printf "%dx%d+0+0", 440 * s, 420 * s }')
 this_month=$(date -u +%Y-%m)
@@ -421,7 +424,7 @@ snapshot 06b-clock-panel-translucent "$panel_crop"
 # the panel fills the hole's rounded corner (frame and panel overlap there).
 write_config 30502080 ff8800 0.7
 check "alpha theme: the strip blends once (0.35)" wait_for 5 bar_pixel_near 4c4c65
-check "...and so does the panel in the hole's rounded corner" pixel_near 37 $((edge + 1)) 4c4c65
+check "...and so does the panel in the hole's rounded corner" pixel_near $((strip_width + 1)) $((edge + 1)) 4c4c65
 write_config 305020 ff8800
 check "opaque again" wait_for 5 bar_pixel_is 305020
 click $((bx + 2)) $((pb + 4)) || true
@@ -1187,7 +1190,7 @@ snapshot 15e-pinned-image "$(awk -v s="$snap_scale" -v w="$logical_width" -v h="
 # shadow: float the pin against the top edge (left of the notch, clear of the
 # popups on the right) and click its close button.
 check "...(the OSD is gone)" wait_for 5 ui_field_is '.bars[0].notch' null
-swaymsg -q "[title=\"^Pinned: \"] floating enable, resize set 300 200, move position 36 $edge" || true
+swaymsg -q "[title=\"^Pinned: \"] floating enable, resize set 300 200, move position $strip_width $edge" || true
 pin_close_xy() {
   local rect
   rect=$(swaymsg -t get_tree | jq -r '.. | objects | select(.name? // "" | test("^Pinned: ")) | "\(.rect.x + .window_rect.x) \(.rect.y + .window_rect.y)"' | head -1)

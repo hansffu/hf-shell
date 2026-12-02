@@ -275,6 +275,7 @@ reworded). Slack moved out (unreliable; see "Later").
 - [X] =widgets/Graph.qml=: 280×82 Canvas, 8px padding, gridlines 25/50/75 %, filled area + 2px line; hover crosshair + dot + "label value" in the graph (tooltips are for bar items)
 - [ ] Manual check (user): sensor choice and values on the real machines (AMD/Intel)
 ** DONE Screen toolkit                                               :preserve:
+- [X] Use the camera photo icon for the bar button. The Papirus aperture loses detail at 1.25× output scale.
 - [X] Keep =scripts/screen-toolkit=; the package installs it at =share/hf-shell/scripts= (next to the QML, found as =../scripts=) wrapped with its tools on PATH (grim, slurp, satty, hyprpicker, imagemagick, tesseract, zbar, curl, jq, wl-clipboard, wl-screenrec, ffmpeg, gifski, zenity, libnotify, xdg-utils, util-linux); =swappy= dropped; niri from the session PATH :infra:
 - [ ] =nix build= not run in the sandbox (no nix): check the package build and the wrapped script (user)
 - [X] Env: =SCREEN_TOOLKIT_SCREENSHOT_DIR=, =SCREEN_TOOLKIT_VIDEO_DIR=, =SCREEN_TOOLKIT_FILENAME_FORMAT=, =SCREEN_TOOLKIT_OCR_LANG= (README)
@@ -328,6 +329,7 @@ AGENTS.md, README and nix-dots notes in the same change.
 - [X] =ui inspect= =bars[].frame= ={shown, edge, radius, hole: rect, inputParts}=
 - [X] Outside clicks on the panel's own output: the bar's mask grows to the whole output while a panel is open (dismiss MouseArea under strip and panel); the scrim only on other outputs. Found in e2e: the scrim's input hole went stale when the open panel changed size (a transparent surface doesn't redraw, so the new input region was never committed) :new:
 - [X] Frame, panel shape and notch painted opaque in one layer with =background_opacity= as layer opacity (no double blend in the rounded corners); the shadow in the same layer under them, so it only shows in the hole :new:
+- [X] Widen the left strip from 36 to 40 logical px on all outputs. The frame, buttons and reserved space follow =Theme.barWidth=.
 ** DONE Notch OSD                                                           :new:
 - [X] OSD moves from =notifications/Popups.qml= into the frame surface of the primary output, centred on the top edge (centre of the hole's width)
 - [X] Shape: the panel shape language turned to the top edge: square into the edge, rounded bottom corners, concave =Theme.panelTail= tails into the edge; ~360x(edge+54) px open. Slides down at full size out of the edge (=Theme.panelOpenMs=) / back up behind it (=panelCloseMs=), shape intact, content cut at the edge (user follow-up 2026-12-02; replaced grow/shrink). Geometry next to =panels/PanelGeometry.js=, drawn like =PanelHost= (one shape with the frame, blur region follows it)

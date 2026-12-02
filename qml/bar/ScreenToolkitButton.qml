@@ -18,7 +18,7 @@ BarButton {
     }
 
     SymbolicIcon {
-        name: "applets-screenshooter-symbolic"
+        name: "camera-photo-symbolic"
         fallback: "SCR"
         size: 16
         color: button.foreground

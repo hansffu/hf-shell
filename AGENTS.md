@@ -194,9 +194,9 @@ not make layout decisions.
 - `config.toml` location and semantics (README "Theming"/"Primary output",
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
 - Layer namespace `hf-shell-bar`: the frame, anchored on all four edges,
-  not exclusive; `hf-shell-strut` surfaces reserve 36 px left and 7 px
-  top/right/bottom. Notification popups and the OSD are drawn in
-  `hf-shell-bar` (no `hf-shell-notifications` surface since M5c).
+  not exclusive; `hf-shell-strut` surfaces reserve 40 logical px on the left
+  and 7 logical px on the other edges. Notification popups and the OSD are
+  drawn in `hf-shell-bar` (no `hf-shell-notifications` surface since M5c).
 
 ## Testing (TDD)
 
