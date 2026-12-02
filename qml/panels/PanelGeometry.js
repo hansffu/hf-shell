@@ -115,12 +115,14 @@ function normalize(g, screenHeight) {
 
 // SVG path (cubic quarter circles), "" when nothing is drawn. With `hang`
 // ({ ox, oy }), the shape hangs from a horizontal edge (the OSD notch):
-// canonical (x, y) is drawn at (ox + y, oy + x).
-function outline(g, hang) {
+// canonical (x, y) is drawn at (ox + y, oy + x). With `mirror` ({ mx, oy }),
+// it is anchored on a right-hand edge at x = mx (the popup container):
+// canonical (x, y) is drawn at (mx - x, oy + y).
+function outline(g, hang, mirror) {
     if (!g || g.w < 0.5 || g.bottom - g.top < 0.5)
         return "";
     const f = n => n.toFixed(2);
-    const p = (x, y) => hang ? `${f(hang.ox + y)} ${f(hang.oy + x)}` : `${f(x)} ${f(y)}`;
+    const p = (x, y) => hang ? `${f(hang.ox + y)} ${f(hang.oy + x)}` : mirror ? `${f(mirror.mx - x)} ${f(mirror.oy + y)}` : `${f(x)} ${f(y)}`;
     const { top, bottom, w, aT, bT, cT, aB, bB, cB } = g;
     return `M ${p(0, top - aT)} C ${p(0, top - aT + K * aT)} ${p(aT - K * aT, top)} ${p(aT, top)} `
         + `L ${p(w - bT + cT, top)} C ${p(w + (cT - bT) * (1 - K), top)} ${p(w, top + (bT + cT) * (1 - K))} ${p(w, top + bT + cT)} `
@@ -179,5 +181,25 @@ function hangingBlurParts(g, ox, oy) {
         bottomLeftRadius: p.topRightRadius,
         bottomRightRadius: p.bottomRightRadius,
         tails: p.tails.map(t => ({ square: transposeRect(t.square, ox, oy), circle: transposeRect(t.circle, ox, oy) }))
+    };
+}
+
+// The same shapes anchored on a right-hand edge (the popup container): a
+// canonical rect mirrored at x = mx, shifted down by oy.
+function mirrorRect(r, mx, oy) {
+    return r ? { x: mx - r.x - r.width, y: oy + r.y, width: r.width, height: r.height } : null;
+}
+
+// blurParts() of a mirrored shape, in surface coordinates: the outer
+// corners (canonical top/bottom right) become the top/bottom left ones.
+function mirroredBlurParts(g, mx, oy) {
+    const p = blurParts(g, 0, 0);
+    if (!p)
+        return null;
+    return {
+        panel: mirrorRect(p.panel, mx, oy),
+        topLeftRadius: p.topRightRadius,
+        bottomLeftRadius: p.bottomRightRadius,
+        tails: p.tails.map(t => ({ square: mirrorRect(t.square, mx, oy), circle: mirrorRect(t.circle, mx, oy) }))
     };
 }

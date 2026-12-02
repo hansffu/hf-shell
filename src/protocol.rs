@@ -52,6 +52,9 @@ pub mod method {
     // backend → UI notifications. Sent as a snapshot after `hello`, then only on change.
     pub const STATE_THEME: &str = "state.theme";
     pub const STATE_OUTPUTS: &str = "state.outputs";
+    /// `{ "timeouts": { "low", "normal", "critical" } }`: popup countdowns
+    /// in ms (0 = until closed), from `[notifications.timeouts]`.
+    pub const STATE_NOTIFICATIONS: &str = "state.notifications";
     /// `{ "name", "automatic", "override" }` (each string|null): the
     /// resolved primary output, what it is without the override, and the
     /// override (kept while disconnected).

@@ -81,18 +81,7 @@ Singleton {
             }) : null,
             osdShown: Osd.shownCount,
             screenToolkit: ScreenToolkit.inspect(),
-            notifications: Object.assign(Notifications.inspect(), {
-                popups: UiState.popupWindow?.inspect() ?? [],
-                settled: UiState.popupWindow?.settled ?? true,
-                window: UiState.popupWindow ? {
-                    output: UiState.popupWindow.screen?.name ?? null,
-                    layer: ["background", "bottom", "top", "overlay"][UiState.popupWindow.WlrLayershell.layer] ?? null,
-                    namespace: UiState.popupWindow.WlrLayershell.namespace,
-                    // Input regions: one per visible notification card.
-                    inputRects: UiState.popupWindow.cardRects.length,
-                    rect: UiState.popupWindow.rect
-                } : null
-            }),
+            notifications: root.popupsInspect(),
             panel: PanelState.current,
             panelContent: PanelState.content?.inspect?.() ?? null,
             panelWindow: PanelState.window ? {
@@ -140,6 +129,8 @@ Singleton {
                 notch: UiState.barWidgets[screen.name]?.notch?.inspect() ?? null,
                 // The last notch open/close: start offset, geometry samples.
                 notchTransitions: UiState.barWidgets[screen.name]?.notchTransitions?.() ?? null,
+                // The last popup container open/close: start offset, geometry samples.
+                popupTransitions: UiState.barWidgets[screen.name]?.popupTransitions?.() ?? null,
                 transition: UiState.barWidgets[screen.name]?.panels?.inspectTransition() ?? null,
                 panels: UiState.barWidgets[screen.name]?.panels?.inspectPanels() ?? [],
                 buttons: UiState.barWidgets[screen.name]?.buttons?.() ?? null
@@ -155,9 +146,25 @@ Singleton {
         })
     })
 
+    // Notifications for `ui inspect`: the records, the live popup cards and
+    // the container drawing them (the primary bar's; while the primary
+    // output changes, the one showing them, else one still leaving).
+    function popupsInspect(): var {
+        const stacks = Quickshell.screens.map(screen => ({ output: screen.name, stack: UiState.barWidgets[screen.name]?.popups ?? null })).filter(s => s.stack?.drawn);
+        const live = stacks.find(s => s.stack.shown) ?? null;
+        const shown = live ?? stacks[0] ?? null;
+        return Object.assign(Notifications.inspect(), {
+            popups: live?.stack.inspectCards() ?? [],
+            settled: live ? live.stack.settled : true,
+            exits: Notifications.exitLog,
+            container: shown ? Object.assign({ output: shown.output }, shown.stack.inspect()) : null
+        });
+    }
+
     readonly property var notificationHandlers: ({
         "state.theme": params => Theme.apply(params),
         "state.outputs": params => root.outputs = params,
+        "state.notifications": params => Notifications.timeouts = params.timeouts,
         "state.niri.workspaces": params => {
             Niri.connected = params.connected;
             Niri.workspaces = params.workspaces;

@@ -398,6 +398,9 @@ Item {
     // A panel is open on this bar: the bar takes input on the whole output
     // (Bar.qml), so a click outside the panel dismisses it there.
     readonly property bool catchesOutside: currentKey !== "" && UiState.barVisible(screen?.name ?? "")
+    // The bar catches them itself while it shows notification popups (the
+    // cards must stay above the catcher), with the panel on another output.
+    property bool popupsCatchOutside: false
 
     // Outside-click catcher on the other outputs (and this one while its bar
     // is hidden). On the panel's own output the bar surface itself catches
@@ -405,7 +408,7 @@ Item {
     // only reached the compositor with the scrim's next frame, so it went
     // stale when the panel changed size.
     Variants {
-        model: host.current !== null && !host.catchesOutside ? [host.current.gen] : []
+        model: host.current !== null && !host.catchesOutside && !host.popupsCatchOutside ? [host.current.gen] : []
 
         PanelWindow {
             id: scrim

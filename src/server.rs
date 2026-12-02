@@ -260,6 +260,10 @@ async fn ui_session(
         method::STATE_OUTPUTS,
         json!(config.outputs),
     ));
+    send(Message::notification(
+        method::STATE_NOTIFICATIONS,
+        config.notifications.to_ui(),
+    ));
     // Unconditional, even when null: this UI has reported no screens yet.
     let mut override_rx = shared.primary_override.subscribe();
     override_rx.borrow_and_update();
@@ -322,6 +326,9 @@ async fn ui_session(
                 if config.outputs != sent.outputs {
                     send(Message::notification(method::STATE_OUTPUTS, json!(config.outputs)));
                     push_primary(&config, &shared.screens());
+                }
+                if config.notifications != sent.notifications {
+                    send(Message::notification(method::STATE_NOTIFICATIONS, config.notifications.to_ui()));
                 }
                 sent = config;
             },
@@ -676,9 +683,10 @@ mod tests {
         }
     }
 
-    const SNAPSHOT: [&str; 6] = [
+    const SNAPSHOT: [&str; 7] = [
         method::STATE_THEME,
         method::STATE_OUTPUTS,
+        method::STATE_NOTIFICATIONS,
         method::STATE_PRIMARY_OUTPUT,
         method::STATE_NIRI_WORKSPACES,
         method::STATE_NIRI_APPS,
@@ -781,6 +789,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn popup_timeouts_are_pushed_on_change_only() {
+        let h = start().await;
+        let mut ui = Client::connect(&h.socket, "ui").await;
+        read_snapshot(&mut ui).await;
+
+        h.config
+            .send_modify(|c| c.notifications.timeouts.low = 2000);
+        let pushed = expect_push(&mut ui, method::STATE_NOTIFICATIONS).await;
+        assert_eq!(pushed["timeouts"]["low"], 2000);
+        assert_eq!(pushed["timeouts"]["normal"], 10000);
+
+        // A theme change pushes the theme only.
+        h.config.send_modify(|c| c.theme.background_opacity = 0.5);
+        expect_push(&mut ui, method::STATE_THEME).await;
+        h.config
+            .send_modify(|c| c.notifications.timeouts.low = 3000);
+        expect_push(&mut ui, method::STATE_NOTIFICATIONS).await;
+    }
+
+    #[tokio::test]
     async fn the_primary_override_is_pushed_and_saved() {
         let h = start().await;
         let mut ui = Client::connect(&h.socket, "ui").await;
@@ -869,7 +897,7 @@ mod tests {
         use crate::services::audio_devices::Dump;
         let h = start().await;
         let mut ui = Client::connect(&h.socket, "ui").await;
-        for want in &SNAPSHOT[..5] {
+        for want in &SNAPSHOT[..6] {
             expect_push(&mut ui, want).await;
         }
         let audio = expect_push(&mut ui, method::STATE_AUDIO_DEVICES).await;
@@ -923,7 +951,7 @@ mod tests {
     async fn without_niri_the_snapshot_says_disconnected() {
         let h = start().await;
         let mut ui = Client::connect(&h.socket, "ui").await;
-        for want in &SNAPSHOT[..3] {
+        for want in &SNAPSHOT[..4] {
             expect_push(&mut ui, want).await;
         }
         let workspaces = expect_push(&mut ui, method::STATE_NIRI_WORKSPACES).await;

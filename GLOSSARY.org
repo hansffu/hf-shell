@@ -44,9 +44,14 @@ live in AGENTS.md and the code.
 - Workspace apps :: The windows of the active workspace, as icons on the bar.
 - Primary screen :: The screen used when nothing says which (keybindings,
   CLI).
-- Notification popup :: A notification card at the top right of the
-  primary output, counting down (low 6 s, normal 10 s, critical until
-  closed); hovering or being away pauses it. At most five, newest first.
+- Popup container :: The frame-coloured shape in the top-right corner of
+  the primary output that holds the notification popups: square into the
+  top and right edges, a rounded outer corner, tails into both edges. It
+  drops out of the top edge with the first popup and goes back with the
+  last.
+- Notification popup :: A notification card in the popup container on the
+  primary output, counting down (by default low 6 s, normal 10 s, critical
+  until closed; =[notifications.timeouts]=); hovering or being away pauses it. At most five, newest first.
 - Notification card :: One notification as drawn in a popup or the
   centre: image, title, body, actions, close button; urgency on its left edge.
 - Notification centre :: The panel of the notification bar button: unread

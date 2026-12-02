@@ -154,14 +154,14 @@ not make layout decisions.
   after the surface is created). Existing namespace contract: `hf-shell-bar`
   (Niri blur rules depend on it): the frame, one full-output surface per
   screen (strip + 7 px edges around a rounded hole, `bar/Bar.qml`) that
-  also draws panels and the OSD notch. `hf-shell-strut`: four invisible
+  also draws panels, the OSD notch and the notification popups'
+  container. `hf-shell-strut`: four invisible
   surfaces per screen reserving the strip and the edges (`bar/Struts.qml`;
   a layer surface reserves one edge only). `hf-shell-scrim` is the
   outside-click catcher on outputs other than the open panel's (must not be
-  blurred); on its own output the bar takes outside clicks.
-  `hf-shell-notifications`: notification popups only
-  (`notifications/Popups.qml`, primary output, overlay layer, created only
-  while something shows).
+  blurred); on its own output the bar takes outside clicks, and so does
+  the bar showing notification popups (no scrim there: the cards must
+  stay above the catcher whatever the stacking order).
 - Frame painting (`bar/Bar.qml`): frame, panel shape and notch are drawn
   in the opaque RGB of `Theme.bg` in one layer whose opacity is the
   effective alpha (`Theme.panelBg.a`: theme alpha x `background_opacity`),
@@ -175,7 +175,16 @@ not make layout decisions.
   popups and do not disturb (UI state: lost on a UI restart, by decision);
   `services/Osd.qml` the OSD (volume/mic from Quickshell, brightness pushed
   by the backend as `osd.brightness`), drawn as `osd/Notch.qml` in the
-  primary bar's frame (PanelGeometry transposed onto the top edge).
+  primary bar's frame (PanelGeometry transposed onto the top edge), and
+  the popups as `notifications/Popups.qml` in the same frame: a container
+  in the top-right corner (PanelGeometry mirrored onto the right edge)
+  that drops out of the top edge; its cards are `rows` kept in step with
+  `Notifications.popups` synchronously (leaving cards stay in place until
+  their exit ends; exit kind per removal: `Notifications.exitKinds`), not
+  a `ListView` (its removals are deferred to the next layout and a removed
+  first item leaves a gap at the top);
+  countdowns live in `Notifications`, so the stack is the same on
+  whichever bar draws it. Input: the cards only.
 
 ## External contract — do not break
 
@@ -186,8 +195,8 @@ not make layout decisions.
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
 - Layer namespace `hf-shell-bar`: the frame, anchored on all four edges,
   not exclusive; `hf-shell-strut` surfaces reserve 36 px left and 7 px
-  top/right/bottom. `hf-shell-notifications` for the popup surface (the OSD
-  is in `hf-shell-bar`).
+  top/right/bottom. Notification popups and the OSD are drawn in
+  `hf-shell-bar` (no `hf-shell-notifications` surface since M5c).
 
 ## Testing (TDD)
 

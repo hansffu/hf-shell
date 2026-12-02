@@ -11,16 +11,20 @@ import qs.widgets
 // close button. Image (32 px, first candidate that loads), title (summary →
 // app name → "Notification") and body (plain text), at most 3 lines each;
 // actions stacked below, `default` left out: clicking the card invokes it.
-// The owner decides what close does (`closeClicked`).
+// The owner decides what close does (`closeClicked`). `flat` (the popups'
+// container): a lighter rounded row without its own shadow or border, the
+// urgency as a short bar inside the left edge, the countdown along the
+// bottom.
 Item {
     id: card
 
     required property var record
     // Countdown (popups): total and remaining ms; 0 total = none.
-    property int timeout: 0
+    property real timeout: 0
     property real remaining: 0
     // Draw as unread (the centre's "opened while unread").
     property bool unread: false
+    property bool flat: false
     readonly property bool hovered: hover.hovered
     readonly property var candidates: record ? Icons.notificationCandidates(record) : []
     property int imageIndex: 0
@@ -48,6 +52,7 @@ Item {
     }
 
     RectangularShadow {
+        visible: !card.flat
         anchors.fill: background
         offset.y: 6
         blur: 18
@@ -59,15 +64,37 @@ Item {
         id: background
 
         anchors.fill: parent
-        color: card.hovered ? Theme.surfaceHover : Theme.bg
-        border.width: 1
+        color: card.flat ? Theme.withAlpha(card.hovered ? Theme.shade(Theme.surface, 1.4) : Theme.surfaceRaised, Theme.raisedOpacity) : card.hovered ? Theme.surfaceHover : Theme.bg
+        radius: card.flat ? 12 : 0
+        border.width: card.flat ? 0 : 1
         border.color: Qt.rgba(0, 0, 0, 0.18)
 
         Rectangle {
             visible: card.edge !== Qt.color("transparent")
-            width: 4
-            height: parent.height
+            x: card.flat ? 4 : 0
+            y: card.flat ? 10 : 0
+            width: card.flat ? 3 : 4
+            height: parent.height - 2 * y
+            radius: card.flat ? 1.5 : 0
             color: card.edge
+        }
+
+        // Flat: the countdown along the bottom, aligned with the content.
+        Rectangle {
+            visible: card.flat && card.timeout > 0
+            x: content.x
+            y: parent.height - 7
+            width: content.width
+            height: 3
+            radius: 1.5
+            color: Theme.surfaceRaised
+
+            Rectangle {
+                width: parent.width * Math.max(0, Math.min(1, card.remaining / Math.max(1, card.timeout)))
+                height: parent.height
+                radius: 1.5
+                color: card.record?.urgency === "low" ? Theme.muted : Theme.primary
+            }
         }
     }
 
@@ -85,16 +112,52 @@ Item {
         }
     }
 
+    // Top right, above the content: in the top row, or (flat, no top row)
+    // beside the title.
+    Rectangle {
+        id: closeButton
+
+        x: card.width - width - (card.flat ? 12 : 18)
+        y: card.flat ? 12 : 18
+        z: 1
+
+        implicitWidth: 24
+        implicitHeight: 24
+        radius: 12
+        color: closeMouse.containsMouse ? Theme.surfaceRaised : "transparent"
+
+        SymbolicIcon {
+            anchors.centerIn: parent
+            name: "window-close-symbolic"
+            fallback: "x"
+            size: 14
+            color: Theme.fg
+        }
+
+        MouseArea {
+            id: closeMouse
+
+            anchors.fill: parent
+            hoverEnabled: true
+            cursorShape: Qt.PointingHandCursor
+            onClicked: card.closeClicked()
+        }
+    }
+
     ColumnLayout {
         id: content
 
         anchors.fill: parent
         anchors.margins: 18
+        anchors.topMargin: card.flat ? 14 : 18
         anchors.leftMargin: 18 + (card.edge !== Qt.color("transparent") ? 4 : 0)
         spacing: 2
 
+        // The countdown and room for the close button (not flat: there the
+        // countdown runs along the bottom).
         RowLayout {
             Layout.fillWidth: true
+            visible: !card.flat
             spacing: 8
 
             Rectangle {
@@ -104,10 +167,10 @@ Item {
                 Layout.alignment: Qt.AlignVCenter
                 implicitHeight: 4
                 radius: 2
-                color: card.timeout > 0 ? Theme.surfaceRaised : "transparent"
+                color: card.timeout > 0 && !card.flat ? Theme.surfaceRaised : "transparent"
 
                 Rectangle {
-                    visible: card.timeout > 0
+                    visible: card.timeout > 0 && !card.flat
                     width: parent.width * Math.max(0, Math.min(1, card.remaining / Math.max(1, card.timeout)))
                     height: parent.height
                     radius: 2
@@ -115,35 +178,16 @@ Item {
                 }
             }
 
-            Rectangle {
-                id: closeButton
-
+            // Room for the close button (drawn on top, see below).
+            Item {
                 implicitWidth: 24
                 implicitHeight: 24
-                radius: 12
-                color: closeMouse.containsMouse ? Theme.surfaceRaised : "transparent"
-
-                SymbolicIcon {
-                    anchors.centerIn: parent
-                    name: "window-close-symbolic"
-                    fallback: "x"
-                    size: 14
-                    color: Theme.fg
-                }
-
-                MouseArea {
-                    id: closeMouse
-
-                    anchors.fill: parent
-                    hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: card.closeClicked()
-                }
             }
         }
 
         RowLayout {
             Layout.fillWidth: true
+            Layout.rightMargin: card.flat ? 28 : 0
             spacing: 12
 
             Image {

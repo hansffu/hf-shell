@@ -67,8 +67,23 @@ the UI.
 
 hf-shell is the notification server (`org.freedesktop.Notifications`, via
 Quickshell). Popups show at the top right of the primary output, newest
-first (at most five): low urgency for 6 s, normal for 10 s, critical until
-closed; the app's own timeout is ignored. Hovering a popup, or being away
+first (at most five), in one container that drops out of the frame's
+top-right corner (part of the frame: same colour, blur and shadow; above
+fullscreen windows while popups show): low urgency for 6 s, normal for 10 s, critical until
+closed by default (configurable, below); the app's own timeout is ignored.
+A new card drops in at the top; a dismissed one slides off to the right, a
+timed-out one rises and fades; the last one goes up with the container.
+
+```toml
+# Popup countdowns in seconds; 0 = until closed.
+[notifications.timeouts]
+low = 6
+normal = 10
+critical = 0
+```
+
+A negative or non-numeric value keeps that key's default (with a warning in
+the log); changes apply to popups shown after the config reload. Hovering a popup, or being away
 (no input for 60 s), pauses its countdown. Clicking a card runs the app's
 default action; action buttons run theirs (which closes the notification
 unless the app marked it resident).
@@ -101,7 +116,9 @@ primary output's top edge (drawn in the frame's `hf-shell-bar` surface, also
 while the bar is hidden; above fullscreen windows while it shows).
 Brightness follows the first `/sys/class/backlight` device with a maximum,
 via inotify and kernel uevents (a device that appears later is picked up).
-The popup surface's layer namespace is `hf-shell-notifications` (popups only).
+Popups and OSD are drawn in the frame's `hf-shell-bar` surface; there is no
+separate notification surface (the former `hf-shell-notifications`
+namespace is gone, so drop any niri layer rule for it).
 
 ## System monitor
 

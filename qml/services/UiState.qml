@@ -13,8 +13,6 @@ Singleton {
     // Per output, the bar's inspectable widgets ({ workspaces, apps }),
     // registered by Bar. Read by `ui inspect` only (not a binding source).
     property var barWidgets: ({})
-    // The notification popup window while it exists (for `ui inspect`).
-    property var popupWindow: null
 
     function barVisible(output: string): bool {
         return !hiddenBars.includes(output);

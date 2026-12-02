@@ -10,6 +10,10 @@
 //!   range or non-numeric values are ignored with a warning.
 //! - `[outputs] primary`: connector names in priority order. Non-string
 //!   entries are skipped.
+//! - `[notifications.timeouts] low/normal/critical`: popup countdowns in
+//!   seconds, 0 = until closed; defaults 6, 10, 0 (the AGS values). Other
+//!   values are clamped to 0.1 s ..= 24 h, a negative or non-numeric one
+//!   keeps that key's default; both with a warning.
 //! - Unknown sections and keys are ignored.
 
 use std::collections::BTreeMap;
@@ -82,10 +86,41 @@ pub struct Outputs {
     pub primary: Vec<String>,
 }
 
+/// Popup countdowns per urgency, in milliseconds (0 = until closed).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Timeouts {
+    pub low: u64,
+    pub normal: u64,
+    pub critical: u64,
+}
+
+impl Default for Timeouts {
+    fn default() -> Self {
+        Self {
+            low: 6000,
+            normal: 10000,
+            critical: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Notifications {
+    pub timeouts: Timeouts,
+}
+
+impl Notifications {
+    /// Payload for `state.notifications`.
+    pub fn to_ui(&self) -> Value {
+        json!(self)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Config {
     pub theme: Theme,
     pub outputs: Outputs,
+    pub notifications: Notifications,
 }
 
 pub fn config_path() -> PathBuf {
@@ -143,8 +178,16 @@ pub fn parse(contents: &str) -> (Config, Vec<String>) {
         }
     };
     let outputs = parse_outputs(&table, &mut warnings);
+    let notifications = parse_notifications(&table, &mut warnings);
 
-    (Config { theme, outputs }, warnings)
+    (
+        Config {
+            theme,
+            outputs,
+            notifications,
+        },
+        warnings,
+    )
 }
 
 fn parse_theme(table: &Table, warnings: &mut Vec<String>) -> Result<Theme, String> {
@@ -200,6 +243,49 @@ fn parse_outputs(table: &Table, warnings: &mut Vec<String>) -> Outputs {
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect(),
     }
+}
+
+/// Positive popup timeouts are kept in this range (seconds): at least one
+/// countdown step, at most a day (0 is "until closed").
+const MIN_TIMEOUT_SECONDS: f64 = 0.1;
+const MAX_TIMEOUT_SECONDS: f64 = 86_400.0;
+
+fn parse_notifications(table: &Table, warnings: &mut Vec<String>) -> Notifications {
+    let mut timeouts = Timeouts::default();
+    let section = table
+        .get("notifications")
+        .and_then(|n| n.get("timeouts"))
+        .and_then(|t| t.as_table());
+    if let Some(section) = section {
+        for (key, slot) in [
+            ("low", &mut timeouts.low),
+            ("normal", &mut timeouts.normal),
+            ("critical", &mut timeouts.critical),
+        ] {
+            let Some(value) = section.get(key) else {
+                continue;
+            };
+            let seconds = value
+                .as_float()
+                .or_else(|| value.as_integer().map(|i| i as f64));
+            match seconds {
+                Some(0.0) => *slot = 0,
+                Some(s) if s > 0.0 && s.is_finite() => {
+                    let clamped = s.clamp(MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS);
+                    if clamped != s {
+                        warnings.push(format!(
+                            "notifications.timeouts.{key}: {s} s is outside {MIN_TIMEOUT_SECONDS}..={MAX_TIMEOUT_SECONDS} s, using {clamped} s"
+                        ));
+                    }
+                    *slot = (clamped * 1000.0).round() as u64;
+                }
+                _ => warnings.push(format!(
+                    "ignoring notifications.timeouts.{key}: expected seconds (a number >= 0)"
+                )),
+            }
+        }
+    }
+    Notifications { timeouts }
 }
 
 /// Accept `RRGGBB`, `RRGGBBAA`, with or without `#`; return `#`-prefixed form.
@@ -293,6 +379,71 @@ mod tests {
     fn primary_outputs_in_order() {
         let (config, _) = parse("[outputs]\nprimary = [\"DP-1\", \"HDMI-A-1\", 3]\n");
         assert_eq!(config.outputs.primary, vec!["DP-1", "HDMI-A-1"]);
+    }
+
+    #[test]
+    fn popup_timeouts_default_to_ags_values() {
+        let (config, _) = parse("");
+        assert_eq!(
+            config.notifications.timeouts,
+            Timeouts {
+                low: 6000,
+                normal: 10000,
+                critical: 0
+            }
+        );
+    }
+
+    #[test]
+    fn popup_timeouts_in_seconds() {
+        let (config, warnings) =
+            parse("[notifications.timeouts]\nlow = 1.5\nnormal = 4\ncritical = 30\n");
+        assert_eq!(
+            config.notifications.timeouts,
+            Timeouts {
+                low: 1500,
+                normal: 4000,
+                critical: 30000
+            }
+        );
+        assert!(warnings.is_empty());
+        assert_eq!(
+            config.notifications.to_ui(),
+            json!({ "timeouts": { "low": 1500, "normal": 4000, "critical": 30000 } })
+        );
+    }
+
+    #[test]
+    fn invalid_popup_timeout_keeps_its_default() {
+        let (config, warnings) = parse(
+            "[notifications.timeouts]\nlow = -1\nnormal = \"5\"\ncritical = 0\n[colors]\nbg = \"000000\"\n",
+        );
+        assert_eq!(config.notifications.timeouts.low, 6000);
+        assert_eq!(config.notifications.timeouts.normal, 10000);
+        assert_eq!(config.notifications.timeouts.critical, 0);
+        assert_eq!(
+            config.theme.colors["bg"], "#000000",
+            "other settings still apply"
+        );
+        assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn popup_timeouts_are_clamped_to_their_range() {
+        let (config, warnings) =
+            parse("[notifications.timeouts]\nlow = 0.0001\nnormal = 100000\ncritical = 86400\n");
+        let t = config.notifications.timeouts;
+        assert_eq!(t.low, 100, "a positive value never means until-closed");
+        assert_eq!(t.normal, 86_400_000, "capped at 24 h");
+        assert_eq!(t.critical, 86_400_000, "24 h itself is fine");
+        assert_eq!(warnings.len(), 2);
+    }
+
+    #[test]
+    fn zero_popup_timeout_means_until_closed() {
+        let (config, warnings) = parse("[notifications.timeouts]\nlow = 0\n");
+        assert_eq!(config.notifications.timeouts.low, 0);
+        assert!(warnings.is_empty());
     }
 
     #[test]

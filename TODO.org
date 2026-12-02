@@ -346,6 +346,45 @@ AGENTS.md, README and nix-dots notes in the same change.
 ** TODO Later (frame)
 - [ ] =[appearance]= config keys for edge, radius, border (off/colour) and shadow (off/soft/deep, colour): the mock had pickers for all of them
 
+* DONE M5c Notification popups in a frame container                        :new:
+User request (2026-12-02, screenshot): the popup cards sit in one container
+joined to the frame in the top-right corner: hangs from the top edge and
+runs along the right edge, square into both, rounded outer (bottom-left)
+corner, concave =Theme.panelTail= tails into the top edge (left of it) and
+the right edge (below it). Colour = the frame's (=Theme.panelBg=), casts the
+frame's shadow into the hole; cards are lighter rounded rows inside it.
+** DONE Decide where it is drawn
+- [X] Frame surface (user, 2026-12-02, recommended by vrek and nork): one blur backdrop, one paint layer, the frame's shadow. Accepted costs: the frame goes Overlay while popups show, so over a fullscreen app the whole frame shows until the last popup goes (a critical one: until dismissed); =hf-shell-notifications= retired. Rejected: own surface (seam with the frame on niri; the frame's shadow through the translucent container)
+- [X] Drops out of the top edge like the notch (user: "it's in the design"), not from the right
+- [X] Design approved on bogsnout's web mock (2026-12-02): 404 px container (384 px cards, 10 px padding), 8 px gaps, card radius 12, countdown along the card's bottom; per-card animations below
+** DONE Container
+- [X] Shape: =PanelGeometry= canonical shape mirrored onto the right edge (=outline(g, null, {mx, oy})=, =mirroredBlurParts=): c tail along the top edge, a tail along the right edge, rounded bottom-left corner
+- [X] Appears with the first popup, leaves with the last (slides down out of / back up behind the top edge, =panelOpenMs= / =panelCloseMs=); the slide is a fraction of the hidden offset, since the cards lay out after the popups change; height animates while out; content cut at the top edge and at the container's bottom
+- [X] Capped at the hole's height less the tail: a taller stack is cut at the bottom, newest stay
+- [X] Cards: =flat= =NotificationCard= (=panelRaisedBg= rows, radius 12, 8 px gap, 10 px padding, urgency as a short inset bar, countdown along the bottom, close button beside the title, no shadow/border); the centre's cards unchanged
+- [X] Card animations (a =ListView=): a new card drops in from behind the top edge and pushes the others down; exits per kind (=Notifications.exitKinds=, set with each =popups= change): dismiss (close button, action, app, centre) slides off right under the edge, timeout (and the oldest beyond five) rises 28 px and fades, then the gap closes (=delayRemove=, =removeDisplaced=); the last card timed out or cleared goes up with the container; the last dismissed slides out first, then the empty container goes (a new popup meanwhile keeps it open); a replaced popup goes at once and its new one drops in
+- [X] Input and =ui inspect= targets follow the animated card positions; leaving cards take no input and report no targets; cut-off targets are null (nork)
+- [X] Input: only the visible cards (cut to the sliding container); cards above the outside catcher, so they work while a panel is open on their output. With a panel open on another output the popup bar catches outside clicks itself (no scrim there): a scrim and the Overlay bar stack in compositor order. Measured on 0ef17a7: popup first -> the scrim ate the card click and closed the panel; panel first -> the card took it, the panel stayed. User (2026-12-02): cards always work, the panel stays :new:
+- [X] Countdowns moved from the cards to =Notifications= (remaining per serial, one 100 ms timer, hovered serials): one stack whichever bar draws it; the leaving container shows frozen copies (no input, no countdown) (nork) :new:
+- [X] Blur region: the container's shape; shadow: the frame's (same =shadowShapes= as the notch)
+- [X] Hidden primary bar: the container hangs from the screen's top-right corner alone (as the notch)
+- [X] Primary output change moves it; max 5, timeouts, hover pause, actions unchanged
+** DONE Tests and checks
+Code review (nork): approved after round 5 (user extended the 3-round cap: new bugs get fixed).
+- [X] e2e: card exits (=notifications.exits=: kind + samples captured from the running exit: dismiss moves right, timeout rises and fades, last card with the container); the last dismissal's side exit ends before the container's close starts; a new card pushes the others down
+- [X] e2e: =ui inspect= =notifications.container= ({output, rect: {x, y, width, height, tails, corner}, mode, settled, inputRects}) and =bars[].popupTransitions=; layer overlay while shown; pixels over the wallpaper: container, both tails, the hole beyond, the shadow below; input only on the cards; a card click with a panel open on its output (the panel stays), with the frame hidden, and with the panel on another output (the panel stays); slide samples on open/close; snapshots 14a and 12h inspected
+- [X] Docs: AGENTS/README namespace contract (=hf-shell-notifications= gone), GLOSSARY (popup container)
+- [X] Review (nork) v2 round 1 fixes: exit kinds kept per serial across later changes and one change per countdown step (two popups running out together slid sideways); the container's edge follows the animated card slots, only a drop is animated (=cutFrames= in inspect: 39 -> 0); a leaving card keeps what it showed, actions included (record frozen when its popup leaves; =resolve()= hides before it strips). These three were checked red first; clear history during a last side-dismissal going straight to the container exit has no check (a 210 ms window, racy) and was not verified otherwise
+- [X] Review v2 round 2 fixes: the last card's dismissal no longer starts a close and reopens (twitch): =Notifications.sliding= is set with the removal, before =popups= changes, so =shown= never sees an empty stack without its slide (e2e: exactly one close, after the slide; red with the old ordering); =clearing= removed (a clear empties =sliding=); a card going up with the container holds only while the close is running (=sliding= later replaced by per-stack rows, round 4)
+- [X] Review round 3 findings (user, 2026-12-02: fix all three after the round cap): each popup keeps the total its countdown started with (=Notifications.totals=), so a reload only changes later popups (e2e red first); timeouts clamped to 0.1 s ..= 24 h, 0 = until closed (unit tests red first; the card's =timeout= is a real); the container's hold for a last card's slide comes from that stack's own =rows= (see round 4)
+- [X] Review round 4 (user: new bugs get fixed; don't over-engineer): the global slide holds (=Notifications.sliding=/=drawn=) are gone; each stack derives =shown= from its own =rows= (live cards, or a dismissed card still sliding unless a clear happened), assigned once per update. Fixes the handoff case (the old output's copy cleared the new output's hold: its container went up 87 ms before the slide ended, captured red) and a card that never animates (Qt's placeholder screen while no output is connected). Heights pruned on every rows update. Clear history during a last card's slide: =Notifications.cleared= sets the stack's =cleared= (no row carries "clear" then; found in review round 5, not verified by a check: 210 ms window). e2e: popup closed by its app right after a primary change slides off, then one close; with no outputs a popup closed by its app leaves nothing, and an output plugged back gets no container (an equivalent check caught the stuck hold on the previous design; the current check has only been seen passing)
+- [X] Found while fixing: the =ListView= left a gap at the top after its first card went (it keeps the next card's position and moves its origin; seen in a debug capture: first card at y 60), and its removals run at the next layout. Replaced by =rows= kept in step with =Notifications.popups= and a =Repeater= whose cards animate to their slots; =settled= now also waits for every card to reach its slot (a click right after a gap closed used to miss). e2e: after the top card is dismissed, the next sits at the container's top
+- [X] Popup timeouts configurable (user, 2026-12-02): =[notifications.timeouts] low/normal/critical= in seconds (0 = until closed), backend topic =state.notifications= (unit + server tests); the e2e config uses =low = 2= :new:
+- [ ] e2e run is ~54 s incl. build (over the ~40 s target); the low countdown is 2 s in the e2e now
+- [ ] nix-dots: drop any =^hf-shell-notifications$= layer rule (the user's checkout)
+- [ ] Manual check (user, real niri): container blur/seams with the frame, fullscreen behaviour while popups show
+- [ ] At the e2e's 1280 px the notch's right tail and the container's left tail meet in a sharp cusp when both show (not on 1440p+ outputs)
+
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls
 - [ ] =hf-shell panel toggle|open|close <name> [--output]=: done in M1 for =clock=; add each panel name as it lands :new:

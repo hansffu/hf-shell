@@ -3,6 +3,7 @@ import QtQuick.Effects
 import QtQuick.Shapes
 import Quickshell
 import Quickshell.Wayland
+import qs.notifications
 import qs.osd
 import qs.panels
 import qs.services
@@ -12,10 +13,12 @@ import qs.theme
 // top, right and bottom, around a "hole" with rounded inner corners, and a
 // soft shadow from the frame into the hole. One layer surface over the whole
 // output: niri computes blur per surface, so the strip, the edges, an open
-// panel (PanelHost) and the OSD notch (Notch) share one backdrop, with no
-// seams. Anchored on all four edges and not exclusive; Struts reserve the
-// space. Input and blur: the frame (output minus the rounded hole) plus the
-// panel's and the notch's shapes; the hole and its shadow pass clicks through.
+// panel (PanelHost), the OSD notch (Notch) and the notification popups'
+// container (Popups) share one backdrop, with no seams. Anchored on all
+// four edges and not exclusive; Struts reserve the space. Blur: the frame
+// (output minus the rounded hole) plus the panel's, the notch's and the
+// container's shapes. Input: the frame, the panel's content and the popup
+// cards; the hole and its shadow pass clicks through.
 PanelWindow {
     id: bar
 
@@ -23,6 +26,13 @@ PanelWindow {
     readonly property string output: modelData?.name ?? ""
     // The frame is drawn (not hidden with `ui bar hide`).
     readonly property bool frameShown: UiState.barVisible(output)
+    // The OSD and the notification popups show on the primary output.
+    readonly property bool primary: output === (Quickshell.screens.find(s => s.name === Backend.primaryOutput) ?? Quickshell.screens[0])?.name
+    // A panel is open on another output while the popups show here: this
+    // bar catches the outside clicks on its output (instead of a scrim
+    // under or over the cards, depending on the stacking order).
+    readonly property bool popupsCatchOutside: popups.shown && PanelState.current !== null && !panelHost.catchesOutside
+    readonly property bool catchesOutside: panelHost.catchesOutside || popupsCatchOutside
     // The hole, in surface (= screen) coordinates.
     // From the screen, not the window: the window's size follows its
     // visibility, which follows the notch, which is laid out on the hole.
@@ -30,7 +40,7 @@ PanelWindow {
 
     screen: modelData
     // A hidden bar's surface stays for the notch alone (no frame).
-    visible: frameShown || notch.active
+    visible: frameShown || notch.active || popups.active
 
     anchors {
         top: true
@@ -44,10 +54,12 @@ PanelWindow {
     // before the backend's theme (and background_opacity) arrives. Always ask
     // for an alpha channel so later opacity changes can take effect.
     surfaceFormat.opaque: false
-    // Input: the frame and the panel's content (not its tails, not the
-    // notch). The same rounded hole as the blur, so the painted inner
-    // corners take input. While a panel is open here: the whole output,
-    // so a click outside it dismisses it (`outside`, below).
+    // Input: the frame, the panel's content (not its tails, not the
+    // notch) and the popup cards (not the container around them). The
+    // same rounded hole as the blur, so the painted inner corners take
+    // input. While a panel is open here (or elsewhere, with the popups
+    // here): the whole output, so a click outside it dismisses it
+    // (`outside`, below).
     mask: Region {
         Region {
             width: bar.frameShown ? bar.width : 0
@@ -65,9 +77,25 @@ PanelWindow {
         RectRegion {
             rect: panelHost.inputRect
         }
+        // One per popup card (at most Notifications.maxPopups = 5).
+        RectRegion {
+            rect: popups.cardRects[0] ?? null
+        }
+        RectRegion {
+            rect: popups.cardRects[1] ?? null
+        }
+        RectRegion {
+            rect: popups.cardRects[2] ?? null
+        }
+        RectRegion {
+            rect: popups.cardRects[3] ?? null
+        }
+        RectRegion {
+            rect: popups.cardRects[4] ?? null
+        }
         Region {
-            width: panelHost.catchesOutside ? bar.width : 0
-            height: panelHost.catchesOutside ? bar.height : 0
+            width: bar.catchesOutside ? bar.width : 0
+            height: bar.catchesOutside ? bar.height : 0
         }
     }
     // Background blur (ext-background-effect, e.g. niri >= 26.04): the
@@ -80,6 +108,7 @@ PanelWindow {
 
         readonly property var parts: panelHost.blurParts
         readonly property var notchParts: notch.blurParts
+        readonly property var popupParts: popups.blurParts
 
         Region {
             width: bar.frameShown ? bar.width : 0
@@ -126,6 +155,19 @@ PanelWindow {
             bottomLeftRadius: blur.notchParts?.bottomLeftRadius ?? 0
             bottomRightRadius: blur.notchParts?.bottomRightRadius ?? 0
         }
+        TailRegion {
+            part: blur.popupParts?.tails[1] ?? null
+        }
+        TailRegion {
+            part: blur.popupParts?.tails[2] ?? null
+        }
+        RectRegion {
+            rect: blur.popupParts?.panel ?? null
+            topRightRadius: 0
+            bottomRightRadius: 0
+            topLeftRadius: blur.popupParts?.topLeftRadius ?? 0
+            bottomLeftRadius: blur.popupParts?.bottomLeftRadius ?? 0
+        }
     }
 
     // A concave tail's blur: its square minus the circle its curve follows.
@@ -147,10 +189,10 @@ PanelWindow {
     // The namespace is part of the external contract: Niri layer rules
     // (blur) match `^hf-shell-bar$`. It cannot change after the surface exists.
     WlrLayershell.namespace: "hf-shell-bar"
-    // Overlay while a panel or the notch is drawn (or still animating out),
-    // so it shows (and a panel gets the keyboard) above a fullscreen window
-    // too; Top otherwise.
-    WlrLayershell.layer: panelHost.active || notch.active ? WlrLayer.Overlay : WlrLayer.Top
+    // Overlay while a panel, the notch or the popups are drawn (or still
+    // animating out), so they show (and a panel gets the keyboard) above a
+    // fullscreen window too; Top otherwise.
+    WlrLayershell.layer: panelHost.active || notch.active || popups.active ? WlrLayer.Overlay : WlrLayer.Top
     // Keyboard only while a panel is open here (Escape closes it). Exclusive,
     // not on-demand: niri gives an on-demand surface focus only on a click.
     // Don't also bind `focusable`: it writes keyboardFocus (OnDemand/None).
@@ -207,8 +249,9 @@ PanelWindow {
                     }
                 }
 
-                // The notch is part of the frame and casts the same shadow
-                // (re-rendered only while it shows).
+                // The notch and the popups' container are part of the
+                // frame and cast the same shadow (re-rendered only while
+                // they show).
                 Item {
                     y: Theme.frameShadowOffsetY
                     width: parent.width
@@ -225,6 +268,27 @@ PanelWindow {
 
                             PathSvg {
                                 path: notch.outline
+                            }
+                        }
+                    }
+                }
+
+                Item {
+                    y: Theme.frameShadowOffsetY
+                    width: parent.width
+                    height: parent.height
+                    visible: popups.outline !== ""
+
+                    Shape {
+                        width: parent.width
+                        height: parent.height
+
+                        ShapePath {
+                            fillColor: "black"
+                            strokeWidth: -1
+
+                            PathSvg {
+                                path: popups.outline
                             }
                         }
                     }
@@ -303,15 +367,30 @@ PanelWindow {
                 }
             }
         }
+
+        Shape {
+            preferredRendererType: Shape.CurveRenderer
+            visible: popups.outline !== ""
+
+            ShapePath {
+                fillColor: Qt.rgba(Theme.bg.r, Theme.bg.g, Theme.bg.b, 1)
+                strokeWidth: -1
+
+                PathSvg {
+                    path: popups.outline
+                }
+            }
+        }
     }
 
-    // Outside clicks while a panel is open here (under the strip and the
-    // panel, which take their own clicks).
+    // Outside clicks while a panel is open here, or elsewhere with the
+    // popups here (under the strip, the panel and the cards, which take
+    // their own clicks).
     MouseArea {
         id: outside
 
         anchors.fill: parent
-        enabled: panelHost.catchesOutside
+        enabled: bar.catchesOutside
         acceptedButtons: Qt.AllButtons
         onClicked: PanelState.dismiss(PanelState.current?.gen ?? -1)
     }
@@ -469,13 +548,15 @@ PanelWindow {
         keyboardFocus: () => ["none", "exclusive", "ondemand"][bar.WlrLayershell.keyboardFocus] ?? String(bar.WlrLayershell.keyboardFocus),
         notch: notch,
         notchTransitions: () => notch.transitions,
+        popups: popups,
+        popupTransitions: () => popups.inspectTransitions(),
         frame: () => ({
                 shown: bar.frameShown,
                 edge: Theme.frameEdge,
                 radius: Theme.frameRadius,
                 hole: { x: bar.hole.x, y: bar.hole.y, width: bar.hole.width, height: bar.hole.height },
                 // What takes input: the frame and an open panel's content.
-                inputParts: (bar.frameShown ? ["frame"] : []).concat(panelHost.inputRect.width > 0 ? ["panel"] : [], panelHost.catchesOutside ? ["outside"] : [])
+                inputParts: (bar.frameShown ? ["frame"] : []).concat(panelHost.inputRect.width > 0 ? ["panel"] : [], popups.cardRects.length > 0 ? ["popups"] : [], bar.catchesOutside ? ["outside"] : [])
             })
     }
     Component.onDestruction: {
@@ -490,6 +571,7 @@ PanelWindow {
         y: bar.hole.y
         height: bar.hole.height
         screen: bar.modelData
+        popupsCatchOutside: bar.popupsCatchOutside
         buttons: ({
                 clock: clockButton,
                 notifications: notificationButton,
@@ -509,10 +591,25 @@ PanelWindow {
         id: notch
 
         anchors.fill: parent
-        shown: Osd.current !== null && bar.output === (Quickshell.screens.find(s => s.name === Backend.primaryOutput) ?? Quickshell.screens[0])?.name
+        shown: Osd.current !== null && bar.primary
         originX: bar.frameShown ? bar.hole.x : 0
         originY: bar.frameShown ? bar.hole.y : 0
         length: bar.frameShown ? bar.hole.width : (bar.modelData?.width ?? 0)
+    }
+
+    // The notification popups' container, on the primary output only; from
+    // the top-right corner of the hole, or of the screen when the frame is
+    // hidden. Above the strip and the outside catcher: the cards take
+    // their own clicks.
+    Popups {
+        id: popups
+
+        anchors.fill: parent
+        primary: bar.primary
+        owner: bar.output
+        originRight: bar.frameShown ? bar.hole.x + bar.hole.width : (bar.modelData?.width ?? 0)
+        originY: bar.frameShown ? bar.hole.y : 0
+        holeHeight: bar.frameShown ? bar.hole.height : (bar.modelData?.height ?? 0)
     }
 
     Struts {

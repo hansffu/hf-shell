@@ -25,12 +25,35 @@ Singleton {
     readonly property int maxPopups: 5
     // Popup countdowns (ms; 0 = until closed). The app's expire_timeout is
     // ignored, as in AGS.
-    readonly property var timeouts: ({ low: 6000, normal: 10000, critical: 0 })
+    // From config.toml ([notifications.timeouts], pushed by the backend as
+    // `state.notifications`); these defaults until the snapshot arrives.
+    property var timeouts: ({ low: 6000, normal: 10000, critical: 0 })
 
     property var records: []
     // Shown popups, newest first: [{ key, serial }]. A new serial is a new
     // popup (its countdown starts over).
     property var popups: []
+    // Popup countdowns, here rather than in the cards so the stack is one
+    // whatever draws it (the primary output can change while it shows):
+    // remaining ms per popup serial (absent: no countdown) and the hovered
+    // cards (paused) as { serial, owner }: each drawer (owner) reports and
+    // clears only its own, so one leaving can't unpause another's.
+    property var remaining: ({})
+    // The total each countdown started with (its bar's 100 %), fixed when
+    // the popup showed: a config reload only changes later popups.
+    property var totals: ({})
+    property var hovers: []
+    // Why a popup went, per serial: "dismiss" (the user or the app closed
+    // it), "timeout" (ran out, or the oldest beyond maxPopups), "clear",
+    // "replaced" (a new popup of the same record). Set before `popups`
+    // changes, kept for the last serials.
+    property var exitKinds: ({})
+    // The last card exits as drawn (`ui inspect`).
+    property var exitLog: []
+    // Clear history: containers leave at once, even with a last card still
+    // sliding out (no row left to carry "clear").
+    signal cleared
+    readonly property var hoveredSerials: hovers.map(h => h.serial)
     // Do not disturb: notifications are kept, but no popup shows.
     property bool dnd: false
     readonly property int unreadCount: records.filter(r => !r.read).length
@@ -97,20 +120,98 @@ Singleton {
         const next = [record].concat(records.filter(r => r.key !== record.key));
         const dropped = next.slice(maxRecords);
         records = next.slice(0, maxRecords);
-        popups = popups.filter(p => records.some(r => r.key === p.key));
+        setPopups(popups.filter(p => records.some(r => r.key === p.key)), "timeout", -1);
         for (const r of dropped)
             r.obj?.expire();
+    }
+
+    // Set popups to `next`; those that went leave as `kind` ("replaced" for
+    // the same record's old popup).
+    function setPopups(next: var, kind: string, replacedKey: int): void {
+        const kinds = {};
+        for (const k of Object.keys(exitKinds)) {
+            if (Number(k) > lastSerial - 20)
+                kinds[k] = exitKinds[k];
+        }
+        for (const p of popups) {
+            if (!next.some(n => n.serial === p.serial))
+                kinds[p.serial] = p.key === replacedKey ? "replaced" : kind;
+        }
+        exitKinds = kinds;
+        popups = next;
+    }
+
+
+    function logExit(entry: var): void {
+        exitLog = exitLog.concat([entry]).slice(-10);
     }
 
     function showPopup(key: int): void {
         if (dnd)
             return;
         lastSerial += 1;
-        popups = [{ key: key, serial: lastSerial }].concat(popups.filter(p => p.key !== key)).slice(0, maxPopups);
+        setPopups([{ key: key, serial: lastSerial }].concat(popups.filter(p => p.key !== key)).slice(0, maxPopups), "timeout", key);
+        const timeout = timeouts[find(key)?.urgency] ?? 0;
+        if (timeout > 0) {
+            remaining = Object.assign({}, remaining, { [lastSerial]: timeout });
+            totals = Object.assign({}, totals, { [lastSerial]: timeout });
+        }
+    }
+
+    // Drop the countdown state of popups that went.
+    onPopupsChanged: {
+        const serials = popups.map(p => String(p.serial));
+        const keys = Object.keys(remaining);
+        if (keys.some(k => !serials.includes(k))) {
+            const next = {};
+            for (const k of keys.filter(k => serials.includes(k)))
+                next[k] = remaining[k];
+            remaining = next;
+        }
+        if (Object.keys(totals).some(k => !serials.includes(k))) {
+            const next = {};
+            for (const k of Object.keys(totals).filter(k => serials.includes(k)))
+                next[k] = totals[k];
+            totals = next;
+        }
+        if (hovers.some(h => !serials.includes(String(h.serial))))
+            hovers = hovers.filter(h => serials.includes(String(h.serial)));
+    }
+
+    // A live card's hover, reported by its drawer (pauses the countdown).
+    function setHovered(serial: int, owner: string, hovered: bool): void {
+        const others = hovers.filter(h => h.serial !== serial || h.owner !== owner);
+        if (hovered && popups.some(p => p.serial === serial))
+            hovers = others.concat([{ serial: serial, owner: owner }]);
+        else if (others.length !== hovers.length)
+            hovers = others;
+    }
+
+    // A drawer stops drawing live cards: its hovers go.
+    function clearHovers(owner: string): void {
+        if (hovers.some(h => h.owner === owner))
+            hovers = hovers.filter(h => h.owner !== owner);
+    }
+
+    // One step of every running countdown; a popup at 0 runs out.
+    function tick(ms: int): void {
+        const next = {};
+        const expired = [];
+        for (const k of Object.keys(remaining)) {
+            const left = hoveredSerials.includes(Number(k)) ? remaining[k] : Math.max(0, remaining[k] - ms);
+            if (left === 0)
+                expired.push(Number(k));
+            else
+                next[k] = left;
+        }
+        remaining = next;
+        // One change for all that ran out in this step.
+        if (expired.length > 0)
+            setPopups(popups.filter(p => !expired.includes(p.serial)), "timeout", -1);
     }
 
     function hidePopup(key: int): void {
-        popups = popups.filter(p => p.key !== key);
+        setPopups(popups.filter(p => p.key !== key), "dismiss", -1);
     }
 
     // NotificationServer.notification: a new object (or, after a hot
@@ -152,8 +253,9 @@ Singleton {
         const old = records.find(r => r.obj === n);
         if (!old)
             return;
-        records = records.map(r => r === old ? Object.assign({}, r, { obj: null, resolved: true, actions: [] }) : r);
+        // The popup first: its card leaves showing what it showed.
         hidePopup(old.key);
+        records = records.map(r => r === old ? Object.assign({}, r, { obj: null, resolved: true, actions: [] }) : r);
     }
 
     function markRead(key: int): void {
@@ -189,7 +291,7 @@ Singleton {
     // A popup ran out: only the popup goes (the app is not told, so its
     // actions stay usable from the centre).
     function expirePopup(serial: int): void {
-        popups = popups.filter(p => p.serial !== serial);
+        setPopups(popups.filter(p => p.serial !== serial), "timeout", -1);
     }
 
     // The centre's close button: dismissed at the app and deleted.
@@ -204,7 +306,8 @@ Singleton {
     function clear(): void {
         const live = records.filter(r => r.obj).map(r => r.obj);
         records = [];
-        popups = [];
+        setPopups([], "clear", -1);
+        cleared();
         for (const n of live)
             n.expire();
     }
@@ -217,6 +320,7 @@ Singleton {
     function inspect(): var {
         return {
             dnd: dnd,
+            timeouts: timeouts,
             unread: unreadCount,
             records: records.map(r => ({
                         key: r.key,
@@ -296,6 +400,14 @@ Singleton {
                 }
             }
         }
+    }
+
+    // One clock for all popups; paused while the user is away.
+    Timer {
+        interval: 100
+        repeat: true
+        running: !root.userIdle && Object.keys(root.remaining).some(k => !root.hoveredSerials.includes(Number(k)))
+        onTriggered: root.tick(interval)
     }
 
     IdleMonitor {
