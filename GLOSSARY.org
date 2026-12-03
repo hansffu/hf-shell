@@ -65,7 +65,8 @@ live in AGENTS.md and the code.
   volume, microphone or brightness change (or a screen capture event):
   icon and level, or a short message.
 - System monitor :: The bar's CPU / memory / temperature readout and its
-  panel with live graphs (the last 90 seconds).
+  panel with live graphs (the last 90 seconds). Its memory readout counts
+  reclaimable GPU pool memory (=GPUReclaim= in =/proc/meminfo=) as available.
 - Screen toolkit :: The panel of screenshot, pin, analysis and screen
   capture tools (=scripts/screen-toolkit=).
 - Pin :: A captured region or chosen image shown in its own small window.

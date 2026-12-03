@@ -1119,13 +1119,13 @@ check "bottom group: screen toolkit, then the system monitor, above network" ui_
 sysmon_icons=$(hf --json ui inspect | jq -c '.bars[0].buttons.sysmon | [.cpu, .iconX]') || true
 check "system monitor: memory used and the CPU sensor only (not the hotter NVMe one)" ui_field_is '.bars[0].buttons.sysmon | "\(.memory)|\(.temp)|\(.danger | join(","))"' '25%|45°|'
 put "$sysmon_proc/stat" 'cpu  1000 0 100 900 0 0 0 0 0 0'
-put "$sysmon_proc/meminfo" "$(printf 'MemTotal:       16000000 kB\nMemFree:          500000 kB\nMemAvailable:    2000000 kB')"
+put "$sysmon_proc/meminfo" "$(printf 'MemTotal:       16000000 kB\nMemFree:          500000 kB\nMemAvailable:    2000000 kB\nGPUReclaim:      2000000 kB')"
 put "$sysmon_sys/class/hwmon/hwmon0/temp1_input" 75000
-check "...CPU from /proc/stat deltas; over the thresholds every row turns danger" wait_for 5 ui_field_is '.bars[0].buttons.sysmon | "\(.cpu)|\(.memory)|\(.temp)|\(.danger | join(","))"' '90%|88%|75°|cpu,memory,temp'
+check "...CPU from /proc/stat deltas and memory excluding GPUReclaim; every row turns danger" wait_for 5 ui_field_is '.bars[0].buttons.sysmon | "\(.cpu)|\(.memory)|\(.temp)|\(.danger | join(","))"' '90%|75%|75°|cpu,memory,temp'
 check "...the icons stay put when a value gains a digit (${sysmon_icons%%,[*})" ui_field_is '.bars[0].buttons.sysmon.iconX | tostring' "$(jq -c '.[1]' <<<"$sysmon_icons")"
 # shellcheck disable=SC2046 # "x y"
 click $(bar_button_xy sysmon) || true
-check "click opens the system monitor panel" wait_for 5 ui_field_is '.panelContent | "\(.cpu)|\(.load)|\(.temp)|\(.memory)|\(.used)|\(.available)|\(.processes)|\(.uptime)"' '90%|0.52 0.41 0.30|75°|88% of 15.3 GiB|13.4 GiB|1.9 GiB|345|1d 2h'
+check "click opens the system monitor panel" wait_for 5 ui_field_is '.panelContent | "\(.cpu)|\(.load)|\(.temp)|\(.memory)|\(.used)|\(.available)|\(.processes)|\(.uptime)"' '90%|0.52 0.41 0.30|75°|75% of 15.3 GiB|11.4 GiB|3.8 GiB|345|1d 2h'
 check "...its graphs plot the shared history" ui_field_is '.panelContent.history | .cpu >= 3 and .memory >= 3 and .temp >= 3' true
 check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
 snapshot 15b-system-monitor-panel "$net_crop"

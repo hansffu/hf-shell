@@ -93,11 +93,12 @@ Singleton {
                 values[m[1]] = Number(m[2]);
         }
         const total = values.MemTotal ?? 0;
-        const available = values.MemAvailable ?? 0;
+        // Linux reports reclaimable GPU pool memory separately from MemAvailable.
+        const available = Math.min(total, (values.MemAvailable ?? 0) + (values.GPUReclaim ?? 0));
         memoryTotal = total;
         memoryAvailable = available;
-        memoryUsed = Math.max(0, total - available);
-        memoryUsage = total > 0 ? Math.min(1, memoryUsed / total) : 0;
+        memoryUsed = total - available;
+        memoryUsage = total > 0 ? memoryUsed / total : 0;
     }
 
     function parseLoadavg(text: string): void {

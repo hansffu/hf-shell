@@ -264,7 +264,8 @@ tests, work that could block the UI), not to survive UI restarts (AGENTS.md
 reworded). Slack moved out (unreliable; see "Later").
 ** DONE System monitor service                                       :preserve:
 - [X] One shared 1 s sampler (=services/SystemMonitor.qml= singleton, one =Timer= for all bars; AGS ran one per bar) :fix:
-- [X] CPU % from =/proc/stat= deltas (an unchanged file keeps the last value); memory MemTotal − MemAvailable; load average; process count from =/proc/loadavg=; uptime "Xd Yh" / "Xh Ym" / "Xm"
+- [X] CPU % from =/proc/stat= deltas (an unchanged file keeps the last value); load average; process count from =/proc/loadavg=; uptime "Xd Yh" / "Xh Ym" / "Xm"
+- [X] Memory used is =MemTotal= minus available memory. Count =MemAvailable= plus reclaimable GPU pool memory (=GPUReclaim=) as available, capped at =MemTotal=. Kernels without =GPUReclaim= use =MemAvailable= alone.
 - [X] CPU temperature: hwmon (name ∋ coretemp|k10temp|zenpower|cpu|acpi, or label ∋ tctl|tdie|tccd|package|core|cpu) else thermal zones (type ∋ x86_pkg_temp|cpu|k10temp|coretemp|acpitz); max of readings; millidegree normalisation. Sensors found once at UI start (short =sh= Process: FileView can't list directories); a sensor appearing later needs a UI restart
 - [X] 90-sample histories for CPU, temperature (only real readings), memory; UI state (lost on UI restart, by decision)
 - [X] FileView loads (async, off the GUI thread; /proc read to EOF); =HF_SHELL_PROC_DIR= / =HF_SHELL_SYS_DIR= for the e2e fixtures
