@@ -37,19 +37,22 @@ function easeInOutN(p, n) {
 
 const KEYS = ["top", "bottom", "w", "aT", "bT", "cT", "aB", "bB", "cB"];
 
-// At rest: content rect top..bottom (screen y), width w.
-function placed(top, bottom, w, screenHeight, tail, radius) {
+// At rest: content rect top..bottom (screen y), width w. `edgeTail`: the
+// tails into the screen edges (default `tail`; 0 = meet them square, as
+// with no frame edges there).
+function placed(top, bottom, w, screenHeight, tail, radius, edgeTail) {
     const atTop = top <= 0, atBottom = bottom >= screenHeight;
+    const c = edgeTail === undefined ? tail : edgeTail;
     return {
         top: atTop ? 0 : top,
         bottom: atBottom ? screenHeight : bottom,
         w: w,
         aT: atTop ? 0 : tail,
         bT: atTop ? 0 : radius,
-        cT: atTop ? tail : 0,
+        cT: atTop ? c : 0,
         aB: atBottom ? 0 : tail,
         bB: atBottom ? 0 : radius,
-        cB: atBottom ? tail : 0
+        cB: atBottom ? c : 0
     };
 }
 

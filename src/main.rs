@@ -215,6 +215,7 @@ async fn run_shell() -> Result<ExitCode> {
         server::Shared::new(config, config_path, paths.socket.clone())
             .with_override_file(services::outputs::override_path()),
     );
+    let ui_config = shared.config.clone();
     let niri = shared.niri.clone();
     tokio::spawn(async move { niri.run(services::niri_ipc::Discovery::from_env()).await });
     let audio = shared.audio.clone();
@@ -242,7 +243,7 @@ async fn run_shell() -> Result<ExitCode> {
         socket: paths.socket.clone(),
         packaged,
     };
-    let result = supervisor::run(ui, shutdown_rx).await;
+    let result = supervisor::run(ui, ui_config, shutdown_rx).await;
     let _ = std::fs::remove_file(&paths.socket);
     result.map(|()| ExitCode::SUCCESS)
 }

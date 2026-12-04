@@ -32,6 +32,8 @@ Item {
 
     // The OSD shown, kept while the notch slides back.
     property var osd: null
+    // The frame shows without edges (`edge_width` 0).
+    property bool edgeless: false
     property string mode: ""
     // Slide offset (px, <= 0) when the running transition started.
     property real from: 0
@@ -42,7 +44,9 @@ Item {
     // The notch at full size, hanging from the edge; it only moves.
     readonly property var placed: {
         const left = Math.round((length - Theme.notchWidth) / 2);
-        return Geo.normalize(Geo.placed(left, left + Theme.notchWidth, Theme.notchDepth, length, Theme.panelTail, Theme.panelRadius), length);
+        // No frame edge to hang from: square top, no tails.
+        const tail = edgeless ? 0 : Theme.panelTail;
+        return Geo.normalize(Geo.placed(left, left + Theme.notchWidth, Theme.notchDepth, length, tail, Theme.panelRadius), length);
     }
     // Fully behind the edge: moved up by its depth.
     readonly property real hidden: -placed.w

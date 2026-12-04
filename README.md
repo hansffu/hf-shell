@@ -73,6 +73,12 @@ fullscreen windows while popups show): low urgency for 6 s, normal for 10 s, cri
 closed by default (configurable, below); the app's own timeout is ignored.
 A new card drops in at the top; a dismissed one slides off to the right, a
 timed-out one rises and fades; the last one goes up with the container.
+A card shows the app's name above the title (16 px), the body (14 px, up to
+six lines in a popup, four in the centre, where the app line also says when
+it came), and the actions side by side. Cards are 440 px wide, 11 % of the
+output's width on wide outputs (at most 560 px, and never more than half the output); see `[notifications]` sizes
+under Theming. Body markup is shown as
+plain text; progress (`value`) and `transient` hints aren't used yet.
 
 ```toml
 # Popup countdowns in seconds; 0 = until closed.
@@ -105,6 +111,10 @@ What is kept where:
   `pkill quickshell`) loses them, along with the notifications themselves
   (apps see the server go away). A QML hot reload during development keeps
   them, as read history without popups.
+- A replacement (`notify-send -r`, same id) updates a shown popup in
+  place: same card and place in the stack, countdown restarted; without
+  a popup it pops a new one. Either way it is unread again, at the top of
+  the centre.
 - Quickshell 0.3 limits: an app re-sending identical content (same
   replaces-id, nothing changed) neither re-pops nor moves to the top.
   Images sent as data (not a file) are only available while the
@@ -183,7 +193,7 @@ theme's `Inherits=` chain.
 
 `hf-shell` loads bundled defaults, then watches `$XDG_CONFIG_HOME/hf-shell/config.toml` for runtime overrides. Set `HF_SHELL_THEME_CONFIG` to point at another TOML file.
 
-Use `[colors]` for the theme palette and `[appearance]` for background opacity.
+Use `[colors]` for the theme palette and `[appearance]` for background opacity, the UI scale and sizes.
 
 ```toml
 [colors]
@@ -201,11 +211,27 @@ on_accent = "#1c1f24"
 
 [appearance]
 background_opacity = 0.8
+scale = 1.25
+
+# Sizes (all optional; the defaults shown)
+font_size = 12   # bar, panels, tooltips (8-32)
+bar_width = 40   # the bar (28-96)
+edge_width = 7   # the frame's top/right/bottom border (0-32; 0 = none)
+
+[notifications]
+font_size = 14   # body; title +2, app line -2 (8-32)
+width = 440      # card width (280-1200) ...
+max_width = 560  # ... growing to 11 % of a wide output, up to this (width-1200)
+icon_size = 48   # (16-128)
 ```
+
+Sizes are logical px of the output (niri's scale applies), before `scale`. A value out of range or not a number keeps its default (with a warning in the log). Size changes apply at once; only `scale` restarts the UI. With `edge_width = 0` there is no border: the frame is just the bar (square hole corners, one strut), and the OSD, the popups and panels meet the screen's edges square (no tails into an edge that isn't there; a panel keeps its tails into the bar).
 
 Colours are 6 or 8 hex digits (`RRGGBB` or `RRGGBBAA`); the `#` is optional. If any colour is invalid the whole theme falls back to the defaults and a warning is logged.
 
-`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. The bar is part of a frame around each screen: a 40 logical px strip on the left plus 7 px edges at the top, right and bottom, around a hole with 12 px rounded inner corners and a soft shadow into the hole. The frame is one full-output layer surface (`hf-shell-bar`, not exclusive); four invisible 1 px surfaces with namespace `hf-shell-strut` reserve the strip and the edges (windows get the hole), so no niri `struts` setting is needed. The frame asks the compositor to blur behind it (ext-background-effect, niri ≥ 26.04): the frame minus the hole, plus the exact shapes of an open panel and the OSD notch, which are drawn inside the same surface (curved joins included), so they always share one blur. Configure it with a niri layer rule matching `^hf-shell-bar$`: `background-effect { blur false }` turns it off, `xray`, `noise` and `saturation` apply to frame, panels and notch alike. Don't match `hf-shell-strut` with a blur or shadow rule (nothing is drawn there). While a panel is open, the bar's surface takes the clicks outside it on its output, and a transparent full-screen surface with namespace `hf-shell-scrim` catches them on the other outputs; don't blur it. With niri's own window gaps and `geometry-corner-radius`, pick values that look right next to the 12 px hole.
+`background_opacity` ranges from 0 to 1 and defaults to 1. It sets the alpha multiplier for the bar, panels, and tray menus. Panel sections use a lighter tint and softer inset shadows when the panel is translucent. The bar is part of a frame around each screen: a 40 logical px strip on the left plus 7 px edges at the top, right and bottom (`bar_width`, `edge_width`), around a hole with 12 px rounded inner corners and a soft shadow into the hole. The frame is one full-output layer surface (`hf-shell-bar`, not exclusive); four invisible 1 px surfaces with namespace `hf-shell-strut` reserve the strip and the edges (windows get the hole), so no niri `struts` setting is needed. The frame asks the compositor to blur behind it (ext-background-effect, niri ≥ 26.04): the frame minus the hole, plus the exact shapes of an open panel and the OSD notch, which are drawn inside the same surface (curved joins included), so they always share one blur. Configure it with a niri layer rule matching `^hf-shell-bar$`: `background-effect { blur false }` turns it off, `xray`, `noise` and `saturation` apply to frame, panels and notch alike. Don't match `hf-shell-strut` with a blur or shadow rule (nothing is drawn there). While a panel is open, the bar's surface takes the clicks outside it on its output, and a transparent full-screen surface with namespace `hf-shell-scrim` catches them on the other outputs; don't blur it. With niri's own window gaps and `geometry-corner-radius`, pick values that look right next to the 12 px hole.
+
+`scale` (0.5 to 3, default 1) sizes the whole shell on top of the output's own scale: bar, frame edges, panels, popups and the OSD, the strut sizes included: `bar_width` and `edge_width` (40 and 7 px by default) are compositor logical px at scale 1 and become bar_width × scale and edge_width × scale (a fraction is dropped for the struts: at 1.5 they reserve 60 and 10 px while the frame paints 10.5). It is the UI process's `QT_SCALE_FACTOR` (an inherited one is replaced; apps the shell starts get the session's own value back, or none), so changing it restarts the UI, which drops the notification history and do not disturb like any UI restart. `hf-shell ui inspect` reports positions in the UI's own (scaled) units.
 
 For Stylix/Home Manager, generate the color roles from `config.lib.stylix.colors` and set the opacity in the same file.
 

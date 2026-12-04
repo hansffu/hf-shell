@@ -22,7 +22,16 @@ Panel {
 
     title: Notifications.unreadCount > 0 ? "Notifications (" + Notifications.unreadCount + ")" : "Notifications"
 
-    readonly property int screenHeight: Quickshell.screens.find(s => s.name === PanelState.current?.output)?.height ?? 720
+    // The output of this opening, fixed when it opens: `PanelState.current`
+    // is cleared while the panel still closes, and its size mustn't jump.
+    readonly property string output: PanelState.current?.output ?? ""
+    property string openedOn: ""
+    readonly property var drawnScreen: Quickshell.screens.find(s => s.name === (openedOn || output)) ?? null
+    readonly property int screenHeight: drawnScreen?.height ?? 720
+    readonly property int screenWidth: drawnScreen?.width ?? 1280
+    // Cards as wide as the popups on this output; the section adds its
+    // padding (16 per side).
+    readonly property int sectionWidth: Theme.notificationWidthFor(screenWidth) + 32
 
     function shownUnread(r: var): bool {
         return !r.read || openedUnread.includes(r.key);
@@ -53,6 +62,8 @@ Panel {
     }
 
     Component.onCompleted: {
+        openedOn = output;
+        Notifications.now = Date.now();
         openedUnread = Notifications.records.filter(r => !r.read).map(r => r.key);
         Notifications.markAllRead();
     }
@@ -77,6 +88,8 @@ Panel {
             sections: root.sections.map((s, i) => ({
                         title: s.title,
                         summaries: s.records.map(r => r.summary),
+                        // Per card: "app|when" as its app line shows them.
+                        metas: (sectionRepeater.itemAt(i)?.cards() ?? []).map(c => c.metaText + "|" + c.timeText),
                         height: sectionRepeater.itemAt(i)?.listHeight ?? null
                     })),
             headerActions: [dndButton, clearButton, closeButton].map(b => b.Accessible.name),
@@ -126,7 +139,7 @@ Panel {
     PanelSection {
         visible: root.sections.length === 0
         title: "Notifications"
-        Layout.preferredWidth: 416
+        Layout.preferredWidth: root.sectionWidth
 
         EmptyState {
             Layout.preferredHeight: 220 - 32
@@ -156,7 +169,7 @@ Panel {
             }
 
             title: modelData.title
-            Layout.preferredWidth: 416
+            Layout.preferredWidth: root.sectionWidth
 
             Flickable {
                 id: list
@@ -185,6 +198,11 @@ Panel {
                             width: column.width
                             record: modelData
                             unread: section.modelData.unread
+                            showTime: true
+                            // The popups' look; a shorter body.
+                            flat: true
+                            inSection: true
+                            bodyLines: 4
                             onCloseClicked: Notifications.remove(modelData.key)
                         }
                     }

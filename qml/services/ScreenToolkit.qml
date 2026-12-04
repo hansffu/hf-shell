@@ -80,7 +80,7 @@ Singleton {
                 root.osd(shown[0], shown[1]);
             Quickshell.execDetached({
                 command: [root.script, command],
-                environment: { SCREEN_TOOLKIT_OUTPUT: output }
+                environment: Object.assign({ SCREEN_TOOLKIT_OUTPUT: output }, AppLauncher.childEnvironment)
             });
         }, !shown);
     }
@@ -108,7 +108,7 @@ Singleton {
                 root.osd("Recording " + (duration > 0 ? duration + "s " : "") + "region " + format.toUpperCase(), "media-record-symbolic");
             recorder.duration = duration;
             recorder.started = false;
-            recorder.environment = { SCREEN_TOOLKIT_OUTPUT: output };
+            recorder.environment = Object.assign({ SCREEN_TOOLKIT_OUTPUT: output }, AppLauncher.childEnvironment);
             recorder.command = [root.script, "record", format, scope];
             recorder.running = true;
         }, scope !== "region");
@@ -212,6 +212,7 @@ Singleton {
         Process {
             id: job
 
+            environment: AppLauncher.childEnvironment
             property string output
 
             stdout: StdioCollector {

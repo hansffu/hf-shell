@@ -97,6 +97,8 @@ primary = "$2"
 
 [appearance]
 background_opacity = ${3:-1.0}
+${e2e_scale:+scale = $e2e_scale}
+${e2e_appearance:-}
 
 # Short low-urgency countdown: keeps the run quick (the default is 6 s).
 [notifications.timeouts]
@@ -211,7 +213,10 @@ e2e_start_session_bus || true
 mkdir -p "$work/bin"
 export PATH="$work/bin:$PATH"
 launched=$out/launched.log
-printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\n' "$launched" >"$work/bin/gnome-control-center"
+# It also logs the QT_SCALE_FACTOR it got: the session's (1.25, below), not
+# the shell's own.
+# shellcheck disable=SC2016 # expanded by the fake app
+printf '#!/bin/sh\necho "gnome-control-center $*" >>"%s"\necho "QT_SCALE_FACTOR=${QT_SCALE_FACTOR-unset}" >>"%s.env"\n' "$launched" "$launched" >"$work/bin/gnome-control-center"
 chmod +x "$work/bin/gnome-control-center"
 # PipeWire device profiles come from (fake) pw-dump, empty until the audio
 # section; PipeWire itself appears before the UI restart.
@@ -251,7 +256,9 @@ done
 backlight=$work/backlight
 mkdir -p "$backlight"
 export HF_SHELL_BACKLIGHT_DIR=$backlight
-PATH=$work/fakebin:$PATH e2e_start_shell || true
+# A session-wide Qt scale (for Qt apps): the shell draws at its own scale
+# (config, 1 here) and gives the apps it starts the session's value back.
+QT_SCALE_FACTOR=1.25 PATH=$work/fakebin:$PATH e2e_start_shell || true
 
 # --- Scenario ---------------------------------------------------------------
 click_target_in() { # jq path to a {x, y} target inside panelContent
@@ -719,6 +726,7 @@ click_target wifiSwitch || true
 check "...and on again" wait_for 5 ui_field_is .network.wifiEnabled true
 click_target settings || true
 check "settings: the first installed settings app is launched" wait_for 5 sh -c "grep -qx 'gnome-control-center network' '$launched'"
+check "...with the session's QT_SCALE_FACTOR, not the shell's" grep -qx 'QT_SCALE_FACTOR=1.25' "$launched.env"
 check "...and the panel closes" wait_for 5 ui_field_is .panel null
 hf panel open network >/dev/null || true
 check "...(network panel again)" wait_for 5 ui_field_is .panelWindow.settled true
@@ -912,7 +920,7 @@ popup_click() { # jq path inside .notifications.popups to a {x, y} target [outpu
 # along the edge and shape; only y moves, between hidden and settled.
 # shellcheck disable=SC2016 # jq variables
 container_slide_ok() { # open|close
-  ui_field_is ".bars[0].popupTransitions.$1.samples | .[0] as \$f | (length == 5) and all(.x == \$f.x and .width == 404 and .height == \$f.height and .tails == [28, 28] and .corner == 16 and .y >= $edge - .height - 28 and .y <= $edge) and ([.[].y] | if \"$1\" == \"open\" then . == sort and .[0] < .[-1] else . == (sort | reverse) and .[0] > .[-1] end)" true
+  ui_field_is ".bars[0].popupTransitions.$1.samples | .[0] as \$f | (length == 5) and all(.x == \$f.x and .width == 460 and .height == \$f.height and .tails == [28, 28] and .corner == 16 and .y >= $edge - .height - 28 and .y <= $edge) and ([.[].y] | if \"$1\" == \"open\" then . == sort and .[0] < .[-1] else . == (sort | reverse) and .[0] > .[-1] end)" true
 }
 container_pixel_is() { # jq expression for "x y" from the container rect, colour
   local xy
@@ -932,7 +940,7 @@ container_pixel_darker() { # as container_pixel_is, darker than colour
 exit_is() { # id kind
   local cond
   case $2 in
-  dismiss) cond='(.samples | length) >= 2 and ([.samples[].dx] | . == sort) and .samples[-1].dx >= 384 and all(.samples[]; .dy == 0 and .opacity == 1)' ;;
+  dismiss) cond='(.samples | length) >= 2 and ([.samples[].dx] | . == sort) and .samples[-1].dx >= 440 and all(.samples[]; .dy == 0 and .opacity == 1)' ;;
   timeout) cond='(.samples | length) >= 2 and ([.samples[].dy] | . == (sort | reverse)) and .samples[-1].dy == -28 and ([.samples[].opacity] | . == (sort | reverse)) and .samples[-1].opacity < 0.1 and all(.samples[]; .dx == 0)' ;;
   *) cond=true ;;
   esac
@@ -941,7 +949,7 @@ exit_is() { # id kind
 check "no notifications: no popup container" ui_field_is .notifications.container null
 low_id=$(notify_send "HF Low" "Low priority" "quiet" 0) || true
 check "a notification pops up" wait_for 5 popup_field_is 'map(.summary) | join(",")' 'Low priority'
-check "...in a container hanging from the primary frame's top-right corner" wait_for 5 ui_field_is ".notifications.container | .output == \"HEADLESS-1\" and .settled and .rect.y == $edge and .rect.x + .rect.width == $((logical_width - edge)) and .rect.width == 404 and .rect.tails == [28, 28] and .rect.corner == 16" true
+check "...in a container hanging from the primary frame's top-right corner" wait_for 5 ui_field_is ".notifications.container | .output == \"HEADLESS-1\" and .settled and .rect.y == $edge and .rect.x + .rect.width == $((logical_width - edge)) and .rect.width == 460 and .rect.tails == [28, 28] and .rect.corner == 16" true
 check "...the frame above fullscreen windows while it shows (Overlay)" ui_field_is '.bars[0].layer' overlay
 check "...it dropped out of the top edge at full size, its shape intact" container_slide_ok open
 check "...counting down from the configured 2 s (low; default 6 s)" popup_field_is '.[0] | "\(.urgency)|\(.timeout)"' 'low|2000'
@@ -975,10 +983,14 @@ check "...and closes the menu" wait_for 5 ui_field_is .panel null
 app_icon=$HF_E2E_FIXTURES/data/icons/hicolor/scalable/apps/hf-test-app.svg
 a_id=$(notify_send "HF Test" "<i>Build</i> finished" "<b>All</b> tests &amp; checks &#x2713; passed" 1 "['default', 'Open', 'rerun', 'Run again']" "'image-path': <'$app_icon'>") || true
 check "newest first; summary as plain text, body without markup; no button for the default action" wait_for 5 popup_field_is '.[0] | "\(.summary)|\(.body)|\(.actions | join(","))"' '<i>Build</i> finished|All tests & checks ✓ passed|Run again'
+check "...the app's name in a line above the title" popup_field_is '.[0].meta' 'HF Test'
 check "...an absolute image-path hint loads as a file" wait_for 5 popup_field_is '.[0] | "\(.image | startswith("file:///"))|\(.imageLoaded)"' 'true|true'
-notify_send "HF Test" "Build finished again" "2 runs" 1 "['default', 'Open', 'rerun', 'Run again']" "'image-path': <'$app_icon'>" "$a_id" >/dev/null || true
+check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
+a_serial=$(hf --json ui inspect | jq ".notifications.popups[] | select(.id == $a_id) | .serial") || true
+notify_send "HF Test" "Build finished again" "2 runs" 1 "['default', 'Open', 'retry', 'Retry']" "'image-path': <'$app_icon'>" "$a_id" >/dev/null || true
 # (The low popup may have run out by now: the checks below don't count it.)
-check "a replacement updates its popup in place" wait_for 5 popup_field_is "map(select(.id == $a_id) | .summary) | join(\",\")" 'Build finished again'
+check "a replacement updates its popup in place" wait_for 5 popup_field_is "map(select(.id == $a_id) | \"\\(.summary)|\\(.actions | join(\",\"))\") | join(\",\")" 'Build finished again|Retry'
+check "...the same card: no exit, no new popup (user: animating in \"looks ugly\")" ui_field_is "(.notifications.popups[] | select(.id == $a_id) | .serial == ${a_serial:-0}) and (.notifications.exits | map(select(.id == $a_id)) | length == 0)" true
 check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
 a_y=$(hf --json ui inspect | jq ".notifications.popups[] | select(.id == $a_id) | .targets.close.y") || true
 c_id=$(notify_send "HF Alarm" "Disk almost full" "" 2) || true
@@ -989,14 +1001,14 @@ check "input only on the cards: one region per popup, not the gaps" wait_for 5 u
 check "...in the frame's input" ui_field_is '.bars[0].frame.inputParts | index("popups") != null' true
 check "history: newest first, unread" ui_field_is '.notifications | "\(.unread)|\(.records | map(.summary) | join(","))"' '3|Disk almost full,Build finished again,Low priority'
 check "...popups settled" wait_for 5 ui_field_is .notifications.settled true
-frame_shot 14a-notification-popups "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 480 * s, 520 * s, (w - 480) * s }')"
+frame_shot 14a-notification-popups "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 520 * s, 520 * s, (w - 520) * s }')"
 check "the container is drawn in the bar colour (padding beside a card)" wait_for 5 container_pixel_is '"\(.x + 1) \(.y + .height / 2 | floor)"' 305020
 check "...its tail into the top edge, left of it" wait_for 5 container_pixel_is '"\(.x - 3) \(.y + 2)"' 305020
 check "...its tail into the right edge, below it" wait_for 5 container_pixel_is "\"$((logical_width - edge - 2)) \\(.y + .height + 3)\"" 305020
 check "...the hole beyond the tails" wait_for 5 container_pixel_is '"\(.x - 40) \(.y + 40)"' "$wallpaper"
 check "...casting the frame's shadow below it" wait_for 5 container_pixel_darker '"\(.x + 100) \(.y + .height + 3)"' "$wallpaper"
 popup_click ".[] | select(.id == $a_id) | .targets.actions[0]" || true
-check "an action button invokes the action at the app" wait_for 5 notify_signal_seen ActionInvoked "$a_id" '"rerun"'
+check "an action button invokes the action at the app (the replacement's)" wait_for 5 notify_signal_seen ActionInvoked "$a_id" '"retry"'
 check "...which closes it (not resident): popup gone, record kept without actions" wait_for 5 ui_field_is ".notifications | \"\(.popups | map(.id) | index($a_id))|\(.records[] | select(.id == $a_id) | \"\(.resolved)|\(.actions | length)\")\"" 'null|true|0'
 check "...its card slid off with its action row (as it was shown)" wait_for 5 ui_field_is ".notifications.exits | map(select(.id == $a_id)) | last | .kind == \"dismiss\" and .actions == 1" true
 d_id=$(notify_send "HF Test" "Click me" "" 1 "['default', 'Open']") || true
@@ -1009,7 +1021,7 @@ popup_click ".[] | select(.id == $e_id) | .targets.close" || true
 check "the close button dismisses it at the app (reason 2)" wait_for 5 notify_signal_seen NotificationClosed "$e_id" 'uint32 2'
 check "...popup gone, record kept and read" wait_for 5 ui_field_is ".notifications | \"\(.popups | map(.id) | index($e_id))|\(.records[] | select(.id == $e_id) | .read)\"" 'null|true'
 check "...it slid off to the side (dismissed)" wait_for 5 exit_is "$e_id" dismiss
-check "...the gap it left closed: the top card sits at the container's top" wait_for 5 ui_field_is '.notifications | .settled and (.popups[0].targets.close.y - .container.rect.y) == 34' true
+check "...the gap it left closed: the top card sits at the container's top" wait_for 5 ui_field_is '.notifications | .settled and (.popups[0].targets.close.y - .container.rect.y) == 38' true
 
 # Centre: the notification button opens it as a panel.
 notif_xy() { hf --json ui inspect | jq -r '.bars[0].buttons.notifications | "\(.x + .width / 2 | floor) \(.y + .height / 2 | floor)"'; }
@@ -1017,6 +1029,7 @@ check "notification button below the clock with an unread badge" ui_field_is '.b
 # shellcheck disable=SC2046 # "x y"
 click $(notif_xy) || true
 check "click opens the centre: unread by urgency, then history" wait_for 5 ui_field_is '.panelContent.sections | map("\(.title):\(.summaries | join("+"))") | join(",")' 'Critical:Disk almost full,Low:Low priority,History:Close me+Click me+Build finished again'
+check "...each card names its app and when it came" ui_field_is '.panelContent.sections[0].metas[0]' 'HF Alarm|now'
 check "...opening marks all read: no badge" wait_for 5 ui_field_is '"\(.notifications.unread)|\(.bars[0].buttons.notifications.badge)"' '0|'
 check "...settled" wait_for 5 ui_field_is .panelWindow.settled true
 # The popups keep counting down on the right: settle on the centre only.
@@ -1045,6 +1058,38 @@ check "...sliding back up behind it at full size, its shape intact" container_sl
 check "...live ones are closed at the app as expired (reason 1)" wait_for 5 notify_signal_seen NotificationClosed "$c_id" 'uint32 1'
 click_target_in .targets.close || true
 check "the header's close button closes the centre" wait_for 5 ui_field_is .panel null
+# The user's samples (temp/notification-examples.md): a long body, two
+# actions, a title only, a multi-line body.
+long_id=$(notify_send "Slack" "New message in #development" "I've pushed the changes we discussed earlier today. The integration tests are passing locally, but I'd like someone to review the database migration before we deploy to production." 1) || true
+build_id=$(notify_send "Terminal" "Build failed" "$(printf 'error[E0308]: mismatched types\n  --> src/main.rs:42:13\nExpected String, found &str')" 1) || true
+title_id=$(notify_send "" "Screenshot copied to clipboard" "" 1) || true
+cal_id=$(notify_send "Calendar" "Sprint planning" "Your meeting is starting now." 1 "['join', 'Join meeting', 'snooze', 'Snooze']") || true
+check "two actions side by side in one row" wait_for 5 popup_field_is ".[] | select(.id == ${cal_id:-0}) | .targets.actions | length == 2 and .[0].y == .[1].y and .[0].x < .[1].x" true
+check "...a card without an app name has no app line" popup_field_is ".[] | select(.id == ${title_id:-0}) | .meta" ''
+check "...a long body shows in full" popup_field_is ".[] | select(.id == ${long_id:-0}) | .bodyTruncated" false
+check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
+# The progress sample's replacements (notify-send -r): the card keeps its
+# place and its countdown starts over.
+long_at=$(hf --json ui inspect | jq "[.notifications.popups[].id] | index(${long_id:-0})") || true
+check "...(its countdown runs)" wait_for 5 popup_field_is ".[] | select(.id == ${long_id:-0}) | .remaining < 9000" true
+notify_send "Slack" "New message in #development" "Updated: the migration is reviewed." 1 "[]" "" "${long_id:-0}" >/dev/null || true
+check "a replaced card keeps its place in the stack" wait_for 5 popup_field_is "(map(.id) | index(${long_id:-0})) == ${long_at:-x} and (.[${long_at:-0}].body | startswith(\"Updated\"))" true
+check "...its countdown starts over" popup_field_is ".[] | select(.id == ${long_id:-0}) | .remaining > 9000" true
+check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
+# A short card under a newer one grows: its new content stays inside it.
+notify_send "" "Screenshot copied to clipboard" "$(printf 'Saved to ~/Pictures/Screenshots.\nSize 2560x1440, 1.2 MB.\nAlso copied as PNG.')" 1 "['open', 'Open', 'folder', 'Show in folder']" "" "${title_id:-0}" >/dev/null || true
+for _ in $(seq 40); do
+  [ "$(hf --json ui inspect | jq ".notifications.popups[] | select(.id == ${title_id:-0}) | .resizing")" = true ] && break
+done
+frame_shot 14d-notification-growing "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 520 * s, 720 * s, (w - 520) * s }')"
+check "a growing card's content stays inside it" wait_for 5 ui_field_is ".notifications | .settled and .container.spillFrames == 0 and (.popups[] | select(.id == ${title_id:-0}) | .actions | length == 2)" true
+frame_shot 14e-notification-grown "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 520 * s, 720 * s, (w - 520) * s }')"
+frame_shot 14c-notification-samples "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 520 * s, 720 * s, (w - 520) * s }')"
+for sample_id in $long_id $build_id $title_id $cal_id; do
+  gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+    --method org.freedesktop.Notifications.CloseNotification "$sample_id" >/dev/null || true
+done
+check "...(closed by their apps, the container went)" wait_for 10 ui_field_is '.notifications.container' null
 # Timeouts from a config reload apply to new popups; shown ones keep theirs.
 n1_id=$(notify_send "HF Test" "Before the reload" "" 1) || true
 check "a normal popup counts down from 10 s" wait_for 5 popup_field_is ".[] | select(.id == $n1_id) | .timeout" 10000
@@ -1245,6 +1290,62 @@ click_target_in '.targets.options[0]' || true
 check "back to automatic: the saved choice is removed" wait_for 5 sh -c "[ ! -e '$XDG_STATE_HOME/hf-shell/primary-output' ]"
 check "...and the panel says so" wait_for 5 ui_field_is '"\(.primaryOverride)|\(.panelContent.primary.text)"' 'null|Automatic (HEADLESS-1)'
 hf panel close >/dev/null || true
+
+# --- Sizes ([appearance] bar/edge, [notifications] width: live) -----------
+sized_ui=$(ui_pid) || true
+e2e_appearance=$'bar_width = 56\nedge_width = 0' write_config 305020 ff8800 1.0 $'[notifications]\nwidth = 480\nfont_size = 16'
+check "sizes apply live: no edges, a 56 px bar" wait_for 5 ui_field_is '.bars[0].frame | "\(.edge)|\(.hole.x)|\(.hole.y)|\(.radius)"' '0|56|0|0'
+same_ui() { [ "$(ui_pid)" = "${sized_ui:-x}" ]; }
+check "...in the same UI process" same_ui
+check "...the struts reserve the bar only" wait_for 5 workspace_rect_is "56 0 $((logical_width - 56)) $logical_height"
+check "...the strip is drawn 56 px wide" wait_for 5 pixel_is 52 $((logical_height / 2)) 305020
+check "...wallpaper where the top edge was" pixel_is $((logical_width / 2)) 2 "$wallpaper"
+check "...and where the right edge was" pixel_is $((logical_width - 2)) $((logical_height / 2)) "$wallpaper"
+check "...bar buttons span the bar" ui_field_is '.bars[0].buttons.settings.width' 56
+# Critical: no countdown, so it is still there for the notch's capture.
+w_id=$(notify_send "HF Test" "Sized" "A wider card from the screen's corner" 2) || true
+check "...the popup container hangs from the screen's top-right corner, 480 px cards" wait_for 5 ui_field_is ".notifications | .settled and .popups[0].id == ${w_id:-0} and .container.rect.y == 0 and .container.rect.x + .container.rect.width == $logical_width and .container.rect.width == 500" true
+check "...its text at the configured size (body 16, title +2, app line -2)" ui_field_is '.notifications.popups[0].fonts | "\(.body)|\(.title)|\(.meta)"' '16|18|14'
+check "...meeting both screen edges square (no tails into edges that aren't there)" ui_field_is '.notifications.container.rect.tails | tojson' '[0,0]'
+hf panel open clock >/dev/null || true
+check "...a panel at the top meets the screen square, its tail into the bar kept" wait_for 5 ui_field_is '.panelWindow | .settled and (.drawn | .top == 0 and .cT == 0 and .aB > 0)' true
+snap_settle=crop snapshot 16b-sizes-no-edges "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", w * s, 360 * s, 0 }')"
+hf panel close >/dev/null || true
+echo 55 >"$backlight/hf_panel/brightness"
+check "...the OSD notch hangs from the screen's top, square (no tails)" wait_for 5 ui_field_is '.bars[0].notch | .settled and .drawn.y == 0 and .drawn.tails == [0, 0]' true
+# At once: the OSD goes after 1.4 s.
+frame_shot 16c-no-edges-notch "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", w * s, 160 * s, 0 }')"
+write_config 305020 ff8800
+check "defaults again: struts 40 / 7, same UI process" wait_for 5 workspace_rect_is "$strip_width $edge $hole_width $hole_height"
+check "...(same UI)" same_ui
+gdbus call --session --dest org.freedesktop.Notifications --object-path /org/freedesktop/Notifications \
+  --method org.freedesktop.Notifications.CloseNotification "${w_id:-0}" >/dev/null || true
+check "...(popup closed)" wait_for 10 ui_field_is '.notifications.container' null
+
+# --- UI scale ([appearance] scale: the UI's QT_SCALE_FACTOR) ---------------
+# Qt fixes the scale at startup, so a new one means a new UI process.
+scaled_ui=$(ui_pid) || true
+e2e_scale=1.5 write_config 305020 ff8800
+ui_replaced() { local p; p=$(ui_pid) && [ "$p" != "${scaled_ui:-0}" ] && ui_connected; }
+check "scale: the backend starts a new UI" wait_for 15 ui_replaced
+workspace_x_is() { [ "$(workspace_rect | cut -d' ' -f1)" = "$1" ]; }
+# 7 x 1.5 = 10.5: the struts reserve 10, the frame paints 10.5 (the half
+# pixel antialiased over the hole's edge).
+check "...the whole shell scales: the struts reserve 60 px (40 x 1.5) and 10 px edges" wait_for 10 workspace_rect_is "60 10 1210 700"
+check "...and is drawn 60 px wide" wait_for 10 pixel_is 55 360 305020
+s_id=$(notify_send "HF Test" "Scaled up" "The whole shell is 1.5 times larger" 2) || true
+check "...popups too" wait_for 5 ui_field_is ".notifications | .settled and (.popups[0].id == ${s_id:-0})" true
+# ui inspect reports the UI's own units: x 1.5 for the compositor's.
+# shellcheck disable=SC2046 # "x y"
+click $(notif_xy | awk '{ printf "%d %d", $1 * 1.5, $2 * 1.5 }') || true
+check "...and takes input where it is drawn (a bar button click opens its panel)" wait_for 5 ui_field_is '"\(.panel.name)|\(.panelWindow.settled)"' 'notifications|true'
+hf panel close >/dev/null || true
+check "...(closed)" wait_for 5 ui_field_is .panel null
+snapshot 16a-ui-scale "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", w * s, 360 * s, 0 }')"
+scaled_ui=$(ui_pid) || true
+write_config 305020 ff8800
+unscaled() { ui_replaced && workspace_x_is 40; }
+check "scale back to 1: a new UI, the strip reserves 40 px again" wait_for 15 unscaled
 
 # No output at all (Qt then makes a placeholder screen whose windows are
 # never shown, so a card's slide never runs): a popup closed by its app

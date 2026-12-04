@@ -28,40 +28,60 @@ Scope {
         WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
     }
 
-    // Each anchored to its edge and the two perpendicular ones.
-    Strut {
-        anchors {
-            left: true
-            top: true
-            bottom: true
+    // Each anchored to its edge and the two perpendicular ones. A new size
+    // makes new surfaces (Variants keyed by it): a changed exclusive zone on
+    // an existing, never-redrawn transparent surface didn't reach the
+    // compositor. No edge struts without edges (`edge_width` 0: a zone of 0
+    // reserves nothing).
+    Variants {
+        model: [Theme.barWidth]
+
+        Strut {
+            required property int modelData
+
+            anchors {
+                left: true
+                top: true
+                bottom: true
+            }
+            exclusiveZone: modelData
         }
-        exclusiveZone: Theme.barWidth
     }
 
-    Strut {
-        anchors {
-            top: true
-            left: true
-            right: true
-        }
-        exclusiveZone: Theme.frameEdge
-    }
+    Variants {
+        model: Theme.frameEdge > 0 ? [Theme.frameEdge] : []
 
-    Strut {
-        anchors {
-            right: true
-            top: true
-            bottom: true
-        }
-        exclusiveZone: Theme.frameEdge
-    }
+        Scope {
+            id: edges
 
-    Strut {
-        anchors {
-            bottom: true
-            left: true
-            right: true
+            required property int modelData
+
+            Strut {
+                anchors {
+                    top: true
+                    left: true
+                    right: true
+                }
+                exclusiveZone: edges.modelData
+            }
+
+            Strut {
+                anchors {
+                    right: true
+                    top: true
+                    bottom: true
+                }
+                exclusiveZone: edges.modelData
+            }
+
+            Strut {
+                anchors {
+                    bottom: true
+                    left: true
+                    right: true
+                }
+                exclusiveZone: edges.modelData
+            }
         }
-        exclusiveZone: Theme.frameEdge
     }
 }

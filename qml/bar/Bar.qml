@@ -199,10 +199,15 @@ PanelWindow {
     WlrLayershell.keyboardFocus: panelHost.panel !== null ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
 
     // SVG path of the frame: the rect grown by `grow` on every side, minus
-    // the rounded hole (odd-even fill).
+    // the rounded hole (odd-even fill). Without edges the hole runs past
+    // the screen's top, right and bottom too, so only the strip is left
+    // (and casts the shadow).
     function framePath(grow: real): string {
-        const r = Theme.frameRadius, h = hole;
-        const x0 = h.x, y0 = h.y, x1 = h.x + h.width, y1 = h.y + h.height;
+        const r = Theme.frameRadius, h = hole, open = Theme.frameEdge > 0 ? 0 : grow + 1;
+        const x0 = h.x, y0 = h.y - open, x1 = h.x + h.width + open, y1 = h.y + h.height + open;
+        if (r === 0)
+            return `M ${-grow} ${-grow} H ${width + grow} V ${height + grow} H ${-grow} Z `
+                + `M ${x0} ${y0} H ${x1} V ${y1} H ${x0} Z`;
         return `M ${-grow} ${-grow} H ${width + grow} V ${height + grow} H ${-grow} Z `
             + `M ${x0 + r} ${y0} H ${x1 - r} A ${r} ${r} 0 0 1 ${x1} ${y0 + r} V ${y1 - r} A ${r} ${r} 0 0 1 ${x1 - r} ${y1} `
             + `H ${x0 + r} A ${r} ${r} 0 0 1 ${x0} ${y1 - r} V ${y0 + r} A ${r} ${r} 0 0 1 ${x0 + r} ${y0} Z`;
@@ -595,6 +600,7 @@ PanelWindow {
         originX: bar.frameShown ? bar.hole.x : 0
         originY: bar.frameShown ? bar.hole.y : 0
         length: bar.frameShown ? bar.hole.width : (bar.modelData?.width ?? 0)
+        edgeless: bar.frameShown && Theme.frameEdge === 0
     }
 
     // The notification popups' container, on the primary output only; from
@@ -607,6 +613,8 @@ PanelWindow {
         anchors.fill: parent
         primary: bar.primary
         owner: bar.output
+        outputWidth: bar.modelData?.width ?? 0
+        edgeless: bar.frameShown && Theme.frameEdge === 0
         originRight: bar.frameShown ? bar.hole.x + bar.hole.width : (bar.modelData?.width ?? 0)
         originY: bar.frameShown ? bar.hole.y : 0
         holeHeight: bar.frameShown ? bar.hole.height : (bar.modelData?.height ?? 0)

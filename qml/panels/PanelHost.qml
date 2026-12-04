@@ -495,7 +495,8 @@ Item {
             // Height of the finished shape, tails included.
             readonly property int shapeHeight: Math.min((atTop ? 0 : tail) + contentHeight + (atBottom ? 0 : tail), screenHeight - (contentTop - (atTop ? 0 : tail)))
             // The shape at rest.
-            readonly property var placed: Geo.placed(contentTop, contentTop + contentHeight, contentWidth, screenHeight, tail, Theme.panelRadius)
+            // No frame edges: a panel meets the screen's top/bottom square.
+            readonly property var placed: Geo.placed(contentTop, contentTop + contentHeight, contentWidth, screenHeight, tail, Theme.panelRadius, Theme.frameEdge > 0 ? tail : 0)
 
             // The content item (for `ui inspect`).
             readonly property var content: loader.item

@@ -43,10 +43,14 @@ Item {
     required property real holeHeight
     // Who draws it (the output), for the hover pauses it reports.
     required property string owner
+    // The output's width: the cards grow with it (frame or not).
+    required property real outputWidth
+    // The frame shows without edges (`edge_width` 0).
+    property bool edgeless: false
 
     readonly property int padding: 10
     readonly property int gap: 8
-    readonly property int cardWidth: 384
+    readonly property int cardWidth: Theme.notificationWidthFor(outputWidth)
     readonly property int containerWidth: cardWidth + 2 * padding
     // Card moves (drop in, exits, closing gaps) and the timeout fade.
     readonly property int moveMs: 210
@@ -125,10 +129,17 @@ Item {
     // Follows the card slots, which are animated already (drop in, gaps
     // closing), so the edge never lags behind a card; only a jump down (the
     // bottom card gone, nothing moves up) is animated. At once while not
-    // out.
+    // out, and while a card's height animates (a replacement in place).
     property real shapeHeight: 0
+    function resizing(): bool {
+        for (const item of cards.children) {
+            if (item.isCard && item.resizing)
+                return true;
+        }
+        return false;
+    }
     function followTarget(): void {
-        if (!out || targetHeight >= shapeHeight - 2) {
+        if (!out || targetHeight >= shapeHeight - 2 || resizing()) {
             heightAnimation.stop();
             shapeHeight = targetHeight;
         } else if (!heightAnimation.running || heightAnimation.to !== targetHeight) {
@@ -151,6 +162,9 @@ Item {
     // while out (not capped): the edge must never cut through a card
     // (`ui inspect`).
     property int cutFrames: 0
+    // Frames in which a card's content reached below its area (a card
+    // growing after a replacement in place).
+    property int spillFrames: 0
     function checkCut(): void {
         const cap = holeHeight - Theme.panelTail;
         if (out && cardsBottom + 2 * padding <= cap && cardsBottom + padding > shapeHeight + 0.5)
@@ -158,7 +172,8 @@ Item {
     }
     onShapeHeightChanged: checkCut()
 
-    readonly property var placed: Geo.normalize(Geo.placed(0, shapeHeight, containerWidth, holeHeight, Theme.panelTail, Theme.panelRadius), holeHeight)
+    // No frame edges: square into the screen's top and right edges.
+    readonly property var placed: Geo.normalize(Geo.placed(0, shapeHeight, containerWidth, holeHeight, edgeless ? 0 : Theme.panelTail, Theme.panelRadius), holeHeight)
     // Fully behind the top edge, the tail below it included.
     readonly property real hidden: -(placed.bottom + placed.aB)
     readonly property real slide: fractionFor(shown) * hidden
@@ -293,7 +308,7 @@ Item {
     }
 
     // Keep `rows` in step with the popups: new ones on top, gone ones stay
-    // in place as leaving cards (or go at once: replaced, nothing drawn).
+    // in place as leaving cards (or go at once while nothing is drawn).
     function syncRows(): void {
         const source = primary ? Notifications.popups : kept;
         const next = source.map(p => ({ serial: p.serial, key: p.key }));
@@ -306,7 +321,7 @@ Item {
             let kind = leavingKinds[row.serial];
             if (kind === undefined) {
                 const why = Notifications.exitKinds[row.serial] ?? "dismiss";
-                if (!active || why === "replaced")
+                if (!active)
                     continue;
                 kind = why === "clear" || (why === "timeout" && last && !Object.values(leavingKinds).includes("dismiss")) ? "withContainer" : why;
             }
@@ -328,7 +343,7 @@ Item {
             cleared = false;
         leavingKinds = kinds;
         rows = next;
-        // Heights of cards that went (replaced, dropped).
+        // Heights of cards that went (dropped).
         const h = {};
         for (const r of next) {
             if (heights[r.serial] !== undefined)
@@ -405,7 +420,7 @@ Item {
     function inspect(): var {
         if (!drawn)
             return null;
-        return { mode: mode, progress: progress, settled: settled, rect: rectAt(slide), inputRects: cardRects.length, cutFrames: cutFrames };
+        return { mode: mode, progress: progress, settled: settled, rect: rectAt(slide), inputRects: cardRects.length, cutFrames: cutFrames, spillFrames: spillFrames };
     }
 
     // The live cards that show, with the targets that can be clicked
@@ -426,15 +441,21 @@ Item {
             };
             cards.push({
                 key: card.record.key,
+                serial: item.serial,
                 id: card.record.id,
                 summary: card.record.summary,
+                meta: card.metaText,
                 body: card.record.body,
+                bodyTruncated: card.bodyTruncated,
+                width: Math.round(card.width),
+                fonts: card.fonts(),
                 urgency: card.record.urgency,
                 actions: card.actions.map(a => a.label || a.id),
                 image: card.imageSource,
                 imageLoaded: card.imageLoaded,
                 timeout: card.timeout,
                 remaining: Math.round(card.remaining),
+                resizing: item.resizing,
                 hovered: card.hovered,
                 targets: { card: map(t.card), close: map(t.close), actions: t.actions.map(map) }
             });
@@ -495,10 +516,26 @@ Item {
                         void stack.heights;
                         return stack.slotTop(serial);
                     }
-                    readonly property bool moving: slotAnimation.running
+                    readonly property bool resizing: resizeAnimation.running
+                    readonly property bool moving: slotAnimation.running || resizing
+
+                    // Replaced in place (new content): its height change
+                    // is animated for a moment (a new card's own settling,
+                    // e.g. an image loading, is not).
+                    property bool replaced: false
 
                     width: stack.cardWidth
                     height: card.implicitHeight
+                    Behavior on height {
+                        enabled: slot.replaced && stack.out
+
+                        NumberAnimation {
+                            id: resizeAnimation
+
+                            duration: stack.moveMs
+                            easing.type: Easing.OutCubic
+                        }
+                    }
                     opacity: exitKind === "timeout" ? 1 - Math.min(1, exitProgress * stack.moveMs / stack.fadeMs) : 1
                     transform: Translate {
                         x: slot.dx
@@ -520,8 +557,19 @@ Item {
                     onTargetYChanged: moveToSlot()
 
                     onLiveRecordChanged: {
-                        if (liveRecord && current)
+                        if (liveRecord && current) {
+                            if (lastRecord && liveRecord.receivedAt !== lastRecord.receivedAt) {
+                                replaced = true;
+                                replacedTimer.restart();
+                            }
                             lastRecord = liveRecord;
+                        }
+                    }
+                    Timer {
+                        id: replacedTimer
+
+                        interval: 2 * stack.moveMs
+                        onTriggered: slot.replaced = false
                     }
                     Component.onCompleted: {
                         lastRecord = liveRecord;
@@ -535,9 +583,19 @@ Item {
                         stack.layoutRevision += 1;
                     }
                     onYChanged: stack.layoutRevision += 1
+                    // The slots below move to where it ends (their own
+                    // animation), not frame by frame.
                     onHeightChanged: {
-                        stack.setHeight(serial, height);
+                        if (card.spill() > 0.5)
+                            stack.spillFrames += 1;
                         stack.layoutRevision += 1;
+                    }
+                    Connections {
+                        target: card
+
+                        function onImplicitHeightChanged(): void {
+                            stack.setHeight(slot.serial, card.implicitHeight);
+                        }
                     }
                     onDxChanged: stack.layoutRevision += 1
                     onLeavingChanged: {
@@ -611,6 +669,7 @@ Item {
                         readonly property real liveTotal: Notifications.totals[slot.serial] ?? 0
 
                         width: stack.cardWidth
+                        height: slot.height
                         flat: true
                         enabled: stack.shown && !slot.leaving
                         record: slot.lastRecord

@@ -13,6 +13,14 @@ Singleton {
     // The launch being resolved: { candidates, what, callback }.
     property var pending: null
 
+    // Environment changes for anything the shell starts: the backend sets
+    // QT_SCALE_FACTOR for the shell's own scale ([appearance] scale); apps
+    // get the session's own value back (HF_SHELL_SESSION_QT_SCALE_FACTOR),
+    // or none (null unsets it).
+    readonly property var childEnvironment: ({
+            QT_SCALE_FACTOR: Quickshell.env("HF_SHELL_SESSION_QT_SCALE_FACTOR") || null
+        })
+
     // candidates: [[program, args...], ...] in order of preference; what: a
     // name for errors ("network settings"); callback(error): "" when started,
     // else a message for the user.
@@ -41,7 +49,7 @@ Singleton {
                 job.callback("No " + job.what + " app found");
                 return;
             }
-            Quickshell.execDetached(candidate);
+            Quickshell.execDetached({ command: candidate, environment: root.childEnvironment });
             job.callback("");
         }
     }

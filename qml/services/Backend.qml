@@ -164,7 +164,10 @@ Singleton {
     readonly property var notificationHandlers: ({
         "state.theme": params => Theme.apply(params),
         "state.outputs": params => root.outputs = params,
-        "state.notifications": params => Notifications.timeouts = params.timeouts,
+        "state.notifications": params => {
+            Notifications.timeouts = params.timeouts;
+            Theme.applyNotificationSizes(params.sizes);
+        },
         "state.niri.workspaces": params => {
             Niri.connected = params.connected;
             Niri.workspaces = params.workspaces;

@@ -44,12 +44,14 @@ Singleton {
     readonly property color dangerBg: withAlpha(danger, 0.16)
     readonly property color dangerBgHover: withAlpha(danger, 0.24)
 
-    // Metrics (1rem = 16px in the AGS stylesheet).
-    // The strip width is in logical pixels; buttons span the strip.
-    readonly property int barWidth: 40
+    // Metrics (1rem = 16px in the AGS stylesheet), in logical px.
+    // Configurable ones (`[appearance]`, pushed with the theme): the strip
+    // width (buttons span the strip), the base text size, and the frame's
+    // edge (below).
+    property int barWidth: 40
     readonly property int buttonHeight: 28
     readonly property int radius: 4
-    readonly property int fontSize: 12
+    property int fontSize: 12
     // Panels (PanelHost): outer corner radius, and the size of the concave
     // "tails" that join a panel to the bar and to the screen edge.
     readonly property int panelRadius: 16
@@ -76,17 +78,45 @@ Singleton {
     // The frame (Bar): the strip plus thin top/right/bottom edges around a
     // "hole" with rounded inner corners, and a soft shadow from the frame
     // into the hole (agreed on a mock with the user, M5b).
-    readonly property int frameEdge: 7
-    readonly property int frameRadius: 12
+    // `edge_width`; 0: no edges, and the hole's corners are square (no
+    // edge to round into).
+    property int frameEdge: 7
+    readonly property int frameRadius: frameEdge > 0 ? 12 : 0
     readonly property int frameShadowBlur: 10
     readonly property int frameShadowOffsetY: 4
     readonly property real frameShadowAlpha: 0.45
     readonly property int popupCardShadowBlur: 8
     readonly property int popupCardShadowOffsetY: 1
     readonly property color popupCardShadow: Qt.rgba(0, 0, 0, 0.45)
+    // Notification cards (popups and centre): width, icon and type roles
+    // (`[notifications]` sizes, pushed with `state.notifications`). Text the
+    // size of desktop text (Qt's application font is its own 9 pt fallback
+    // under Quickshell, so fixed sizes); the width grows with the output,
+    // so cards stay noticeable on a big screen.
+    property int notificationWidth: 440
+    property int notificationMaxWidth: 560
+    property int notificationIconSize: 48
+    property int notificationBodySize: 14
+    readonly property int notificationTitleSize: notificationBodySize + 2
+    readonly property int notificationMetaSize: notificationBodySize - 2
     // The OSD notch: content size below the top edge.
     readonly property int notchWidth: 360
     readonly property int notchDepth: 54
+
+    function applyNotificationSizes(sizes: var): void {
+        notificationBodySize = sizes.font_size;
+        notificationWidth = sizes.width;
+        notificationMaxWidth = sizes.max_width;
+        notificationIconSize = sizes.icon_size;
+    }
+
+    // Card width on an output `outputWidth` logical px wide: 11 % of it,
+    // within notificationWidth..notificationMaxWidth, and never more than
+    // half the output (a large width at a large scale).
+    function notificationWidthFor(outputWidth: real): int {
+        const wanted = Math.max(notificationWidth, Math.min(notificationMaxWidth, outputWidth * 0.11));
+        return Math.round(Math.min(wanted, outputWidth / 2));
+    }
 
     function apply(theme: var): void {
         const c = theme.colors;
@@ -102,6 +132,9 @@ Singleton {
         warning = c.warning;
         accentText = c.on_accent;
         backgroundOpacity = theme.background_opacity;
+        fontSize = theme.sizes.font_size;
+        barWidth = theme.sizes.bar_width;
+        frameEdge = theme.sizes.edge_width;
     }
 
     // GTK alpha(): multiply the colour's alpha.

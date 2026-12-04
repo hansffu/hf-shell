@@ -12,7 +12,8 @@ live in AGENTS.md and the code.
 - Frame :: The bar plus thin edges at the top, right and bottom of every
   screen, around the hole: one surface, one colour, one blur. Hidden and
   shown with the bar (=ui bar hide/show=).
-- Edge :: One of the frame's thin top/right/bottom sides (7 px).
+- Edge :: One of the frame's thin top/right/bottom sides (=edge_width=,
+  7 px; 0: none). "Border" in user-facing text.
 - Hole :: The area inside the frame where windows live; rounded inner
   corners, a soft shadow from the frame falls into it. Clicks there reach
   the windows.
@@ -53,7 +54,13 @@ live in AGENTS.md and the code.
   primary output, counting down (by default low 6 s, normal 10 s, critical
   until closed; =[notifications.timeouts]=); hovering or being away pauses it. At most five, newest first.
 - Notification card :: One notification as drawn in a popup or the
-  centre: image, title, body, actions, close button; urgency on its left edge.
+  centre: image, app line, title, body, actions, close button; urgency on
+  its left edge.
+- App line :: The first line of a notification card: the app's name (and,
+  in the centre, when it came), with the close button at its end.
+- UI scale :: =[appearance] scale=: how much larger the whole shell is
+  drawn, on top of the output's own scale (the UI's =QT_SCALE_FACTOR=; a
+  change restarts the UI).
 - Notification centre :: The panel of the notification bar button: unread
   notifications by urgency, then the history; do not disturb and clear.
 - History :: The notifications received since the UI started (at most 80,

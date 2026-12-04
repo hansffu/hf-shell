@@ -44,9 +44,8 @@ Singleton {
     property var totals: ({})
     property var hovers: []
     // Why a popup went, per serial: "dismiss" (the user or the app closed
-    // it), "timeout" (ran out, or the oldest beyond maxPopups), "clear",
-    // "replaced" (a new popup of the same record). Set before `popups`
-    // changes, kept for the last serials.
+    // it), "timeout" (ran out, or the oldest beyond maxPopups), "clear".
+    // Set before `popups` changes, kept for the last serials.
     property var exitKinds: ({})
     // The last card exits as drawn (`ui inspect`).
     property var exitLog: []
@@ -60,8 +59,24 @@ Singleton {
     // Popup countdowns pause while the user is away (no input for 60 s).
     readonly property bool userIdle: idleMonitor.isIdle
 
+    // Wall-clock time for "when it came" (the centre), one minute tick for
+    // all cards while there are records.
+    property double now: Date.now()
+
     property int lastKey: 0
     property int lastSerial: 0
+
+    // "now", "5 min", "14:32" (within a day), else "4 Dec".
+    function relativeTime(at: double, now: double): string {
+        const minutes = Math.floor((now - at) / 60000);
+        if (minutes < 1)
+            return "now";
+        if (minutes < 60)
+            return minutes + " min";
+        if (minutes < 24 * 60)
+            return Qt.formatTime(new Date(at), "hh:mm");
+        return Qt.formatDate(new Date(at), "d MMM");
+    }
 
     function urgencyName(value: int): string {
         return value === NotificationUrgency.Low ? "low" : value === NotificationUrgency.Critical ? "critical" : "normal";
@@ -120,14 +135,13 @@ Singleton {
         const next = [record].concat(records.filter(r => r.key !== record.key));
         const dropped = next.slice(maxRecords);
         records = next.slice(0, maxRecords);
-        setPopups(popups.filter(p => records.some(r => r.key === p.key)), "timeout", -1);
+        setPopups(popups.filter(p => records.some(r => r.key === p.key)), "timeout");
         for (const r of dropped)
             r.obj?.expire();
     }
 
-    // Set popups to `next`; those that went leave as `kind` ("replaced" for
-    // the same record's old popup).
-    function setPopups(next: var, kind: string, replacedKey: int): void {
+    // Set popups to `next`; those that went leave as `kind`.
+    function setPopups(next: var, kind: string): void {
         const kinds = {};
         for (const k of Object.keys(exitKinds)) {
             if (Number(k) > lastSerial - 20)
@@ -135,7 +149,7 @@ Singleton {
         }
         for (const p of popups) {
             if (!next.some(n => n.serial === p.serial))
-                kinds[p.serial] = p.key === replacedKey ? "replaced" : kind;
+                kinds[p.serial] = kind;
         }
         exitKinds = kinds;
         popups = next;
@@ -150,12 +164,29 @@ Singleton {
         if (dnd)
             return;
         lastSerial += 1;
-        setPopups([{ key: key, serial: lastSerial }].concat(popups.filter(p => p.key !== key)).slice(0, maxPopups), "timeout", key);
+        // A new key: a shown popup's replacement updates in place.
+        setPopups([{ key: key, serial: lastSerial }].concat(popups).slice(0, maxPopups), "timeout");
         const timeout = timeouts[find(key)?.urgency] ?? 0;
         if (timeout > 0) {
             remaining = Object.assign({}, remaining, { [lastSerial]: timeout });
             totals = Object.assign({}, totals, { [lastSerial]: timeout });
         }
+    }
+
+    function restartCountdown(serial: int): void {
+        const key = popups.find(p => p.serial === serial)?.key ?? -1;
+        const timeout = timeouts[find(key)?.urgency] ?? 0;
+        const r = Object.assign({}, remaining);
+        const t = Object.assign({}, totals);
+        if (timeout > 0) {
+            r[serial] = timeout;
+            t[serial] = timeout;
+        } else {
+            delete r[serial];
+            delete t[serial];
+        }
+        remaining = r;
+        totals = t;
     }
 
     // Drop the countdown state of popups that went.
@@ -207,11 +238,11 @@ Singleton {
         remaining = next;
         // One change for all that ran out in this step.
         if (expired.length > 0)
-            setPopups(popups.filter(p => !expired.includes(p.serial)), "timeout", -1);
+            setPopups(popups.filter(p => !expired.includes(p.serial)), "timeout");
     }
 
     function hidePopup(key: int): void {
-        setPopups(popups.filter(p => p.key !== key), "dismiss", -1);
+        setPopups(popups.filter(p => p.key !== key), "dismiss");
     }
 
     // NotificationServer.notification: a new object (or, after a hot
@@ -244,7 +275,14 @@ Singleton {
             if (!old)
                 continue; // dropped meanwhile: a later replacement is a new object
             putOnTop(snapshot(n, old.key));
-            showPopup(old.key);
+            // A shown popup updates in place: same card, same place in the
+            // stack, its countdown starts over (the user found a replacement
+            // dropping in again "ugly", e.g. progress updates).
+            const shown = popups.find(p => p.key === old.key);
+            if (shown)
+                restartCountdown(shown.serial);
+            else
+                showPopup(old.key);
         }
     }
 
@@ -291,7 +329,7 @@ Singleton {
     // A popup ran out: only the popup goes (the app is not told, so its
     // actions stay usable from the centre).
     function expirePopup(serial: int): void {
-        setPopups(popups.filter(p => p.serial !== serial), "timeout", -1);
+        setPopups(popups.filter(p => p.serial !== serial), "timeout");
     }
 
     // The centre's close button: dismissed at the app and deleted.
@@ -306,7 +344,7 @@ Singleton {
     function clear(): void {
         const live = records.filter(r => r.obj).map(r => r.obj);
         records = [];
-        setPopups([], "clear", -1);
+        setPopups([], "clear");
         cleared();
         for (const n of live)
             n.expire();
@@ -408,6 +446,14 @@ Singleton {
         repeat: true
         running: !root.userIdle && Object.keys(root.remaining).some(k => !root.hoveredSerials.includes(Number(k)))
         onTriggered: root.tick(interval)
+    }
+
+    Timer {
+        interval: 60000
+        repeat: true
+        running: root.records.length > 0
+        onRunningChanged: root.now = Date.now()
+        onTriggered: root.now = Date.now()
     }
 
     IdleMonitor {

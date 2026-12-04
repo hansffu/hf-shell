@@ -8,6 +8,17 @@
 //!   colour resets the whole theme (colours and opacity) to defaults.
 //! - `[appearance] background_opacity`: number in 0..=1, default 1. Out of
 //!   range or non-numeric values are ignored with a warning.
+//! - `[appearance] scale`: UI scale of the whole shell (the UI process's
+//!   `QT_SCALE_FACTOR`), 0.5..=3, default 1. Out of range or non-numeric
+//!   values are ignored with a warning; an invalid theme doesn't reset it.
+//! - Sizes in shell logical px (before `scale`), whole px, each optional;
+//!   out of range or non-numeric: the default, with a warning; an invalid
+//!   theme doesn't reset them. `[appearance] font_size` 8..=32 (12),
+//!   `bar_width` 28..=96 (40), `edge_width` 0..=32 (7; 0 = no edges);
+//!   `[notifications] font_size` 8..=32 (14), `width` 280..=1200 (440),
+//!   `max_width` width..=1200 (560; below `width`: `width`, with a warning),
+//!   `icon_size` 16..=128 (48). They ride `state.theme` /
+//!   `state.notifications`, so they apply without a UI restart.
 //! - `[outputs] primary`: connector names in priority order. Non-string
 //!   entries are skipped.
 //! - `[notifications.timeouts] low/normal/critical`: popup countdowns in
@@ -46,12 +57,59 @@ const DEFAULT_COLORS: [&str; 11] = [
 ];
 
 pub const DEFAULT_BACKGROUND_OPACITY: f64 = 1.0;
+pub const DEFAULT_SCALE: f64 = 1.0;
+const SCALE_RANGE: std::ops::RangeInclusive<f64> = 0.5..=3.0;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Theme {
     /// Role → colour as written in CSS order (`#RRGGBB` or `#RRGGBBAA`).
     pub colors: BTreeMap<&'static str, String>,
     pub background_opacity: f64,
+    /// `[appearance]` sizes (not reset by an invalid colour).
+    pub sizes: Sizes,
+}
+
+/// `[appearance]` sizes in shell logical px (before `scale`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct Sizes {
+    /// Base text size of the bar, panels and tooltips.
+    pub font_size: u32,
+    /// The bar (strip) and its strut.
+    pub bar_width: u32,
+    /// The frame's top/right/bottom edges and their struts; 0 = none.
+    pub edge_width: u32,
+}
+
+impl Default for Sizes {
+    fn default() -> Self {
+        Self {
+            font_size: 12,
+            bar_width: 40,
+            edge_width: 7,
+        }
+    }
+}
+
+/// `[notifications]` sizes in shell logical px (before `scale`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct NotificationSizes {
+    /// Body text; the title is 2 px larger, the app line 2 px smaller.
+    pub font_size: u32,
+    /// Card width; it grows with wide outputs up to `max_width`.
+    pub width: u32,
+    pub max_width: u32,
+    pub icon_size: u32,
+}
+
+impl Default for NotificationSizes {
+    fn default() -> Self {
+        Self {
+            font_size: 14,
+            width: 440,
+            max_width: 560,
+            icon_size: 48,
+        }
+    }
 }
 
 impl Default for Theme {
@@ -63,6 +121,7 @@ impl Default for Theme {
                 .zip(DEFAULT_COLORS.iter().map(|c| c.to_string()))
                 .collect(),
             background_opacity: DEFAULT_BACKGROUND_OPACITY,
+            sizes: Sizes::default(),
         }
     }
 }
@@ -76,7 +135,11 @@ impl Theme {
             .iter()
             .map(|(name, color)| (*name, qt_color(color)))
             .collect();
-        json!({ "colors": colors, "background_opacity": self.background_opacity })
+        json!({
+            "colors": colors,
+            "background_opacity": self.background_opacity,
+            "sizes": self.sizes,
+        })
     }
 }
 
@@ -107,6 +170,7 @@ impl Default for Timeouts {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Notifications {
     pub timeouts: Timeouts,
+    pub sizes: NotificationSizes,
 }
 
 impl Notifications {
@@ -116,11 +180,24 @@ impl Notifications {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Config {
     pub theme: Theme,
     pub outputs: Outputs,
     pub notifications: Notifications,
+    /// `[appearance] scale`: the UI process's `QT_SCALE_FACTOR`.
+    pub scale: f64,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            theme: Theme::default(),
+            outputs: Outputs::default(),
+            notifications: Notifications::default(),
+            scale: DEFAULT_SCALE,
+        }
+    }
 }
 
 pub fn config_path() -> PathBuf {
@@ -170,21 +247,24 @@ pub fn parse(contents: &str) -> (Config, Vec<String>) {
         }
     };
 
-    let theme = match parse_theme(&table, &mut warnings) {
+    let mut theme = match parse_theme(&table, &mut warnings) {
         Ok(theme) => theme,
         Err(err) => {
             warnings.push(format!("invalid theme, using default theme: {err}"));
             Theme::default()
         }
     };
+    theme.sizes = parse_sizes(&table, &mut warnings);
     let outputs = parse_outputs(&table, &mut warnings);
     let notifications = parse_notifications(&table, &mut warnings);
+    let scale = parse_scale(&table, &mut warnings);
 
     (
         Config {
             theme,
             outputs,
             notifications,
+            scale,
         },
         warnings,
     )
@@ -227,6 +307,26 @@ fn parse_theme(table: &Table, warnings: &mut Vec<String>) -> Result<Theme, Strin
     }
 
     Ok(theme)
+}
+
+fn parse_scale(table: &Table, warnings: &mut Vec<String>) -> f64 {
+    let Some(value) = table.get("appearance").and_then(|a| a.get("scale")) else {
+        return DEFAULT_SCALE;
+    };
+    match value
+        .as_float()
+        .or_else(|| value.as_integer().map(|i| i as f64))
+    {
+        Some(scale) if SCALE_RANGE.contains(&scale) => scale,
+        _ => {
+            warnings.push(format!(
+                "ignoring appearance.scale: expected a number between {} and {}",
+                SCALE_RANGE.start(),
+                SCALE_RANGE.end()
+            ));
+            DEFAULT_SCALE
+        }
+    }
 }
 
 fn parse_outputs(table: &Table, warnings: &mut Vec<String>) -> Outputs {
@@ -285,7 +385,93 @@ fn parse_notifications(table: &Table, warnings: &mut Vec<String>) -> Notificatio
             }
         }
     }
-    Notifications { timeouts }
+    Notifications {
+        timeouts,
+        sizes: parse_notification_sizes(table, warnings),
+    }
+}
+
+/// A size in whole px from `[section] key`: absent -> `default`; outside
+/// `range` or not a number -> `default` with a warning.
+fn size(
+    table: &Table,
+    section: &str,
+    key: &str,
+    range: std::ops::RangeInclusive<u32>,
+    default: u32,
+    warnings: &mut Vec<String>,
+) -> u32 {
+    let Some(value) = table.get(section).and_then(|s| s.get(key)) else {
+        return default;
+    };
+    let number = value
+        .as_float()
+        .or_else(|| value.as_integer().map(|i| i as f64))
+        .filter(|n| n.is_finite())
+        .map(f64::round);
+    match number {
+        Some(n) if n >= f64::from(*range.start()) && n <= f64::from(*range.end()) => n as u32,
+        _ => {
+            warnings.push(format!(
+                "ignoring {section}.{key}: expected a size between {} and {} px",
+                range.start(),
+                range.end()
+            ));
+            default
+        }
+    }
+}
+
+fn parse_sizes(table: &Table, warnings: &mut Vec<String>) -> Sizes {
+    let d = Sizes::default();
+    Sizes {
+        font_size: size(
+            table,
+            "appearance",
+            "font_size",
+            8..=32,
+            d.font_size,
+            warnings,
+        ),
+        bar_width: size(
+            table,
+            "appearance",
+            "bar_width",
+            28..=96,
+            d.bar_width,
+            warnings,
+        ),
+        edge_width: size(
+            table,
+            "appearance",
+            "edge_width",
+            0..=32,
+            d.edge_width,
+            warnings,
+        ),
+    }
+}
+
+fn parse_notification_sizes(table: &Table, warnings: &mut Vec<String>) -> NotificationSizes {
+    let d = NotificationSizes::default();
+    let n = "notifications";
+    let width = size(table, n, "width", 280..=1200, d.width, warnings);
+    let mut max_width = size(table, n, "max_width", 280..=1200, d.max_width, warnings);
+    let max_set = table.get(n).and_then(|s| s.get("max_width")).is_some();
+    if max_width < width && max_set {
+        warnings.push(format!(
+            "notifications.max_width {max_width} is below width {width}, using {width}"
+        ));
+        max_width = width;
+    }
+    // Unset: never below the width.
+    max_width = max_width.max(width);
+    NotificationSizes {
+        font_size: size(table, n, "font_size", 8..=32, d.font_size, warnings),
+        width,
+        max_width,
+        icon_size: size(table, n, "icon_size", 16..=128, d.icon_size, warnings),
+    }
 }
 
 /// Accept `RRGGBB`, `RRGGBBAA`, with or without `#`; return `#`-prefixed form.
@@ -376,6 +562,127 @@ mod tests {
     }
 
     #[test]
+    fn ui_scale_defaults_to_one() {
+        assert_eq!(parse("").0.scale, 1.0);
+    }
+
+    #[test]
+    fn ui_scale_in_range_is_applied() {
+        assert_eq!(parse("[appearance]\nscale = 1.25\n").0.scale, 1.25);
+        assert_eq!(parse("[appearance]\nscale = 2\n").0.scale, 2.0);
+    }
+
+    #[test]
+    fn ui_scale_out_of_range_or_not_a_number_is_ignored() {
+        for value in ["0.4", "3.5", "\"1.5\"", "0"] {
+            let (config, warnings) = parse(&format!("[appearance]\nscale = {value}\n"));
+            assert_eq!(config.scale, 1.0, "scale = {value}");
+            assert_eq!(warnings.len(), 1, "scale = {value}");
+        }
+    }
+
+    #[test]
+    fn ui_scale_survives_an_invalid_theme() {
+        let (config, _) = parse("[appearance]\nscale = 1.5\n[colors]\nbg = \"nope\"\n");
+        assert_eq!(config.theme, Theme::default());
+        assert_eq!(config.scale, 1.5);
+    }
+
+    #[test]
+    fn sizes_default_to_the_built_in_metrics() {
+        let config = parse("").0;
+        assert_eq!(
+            config.theme.sizes,
+            Sizes {
+                font_size: 12,
+                bar_width: 40,
+                edge_width: 7
+            }
+        );
+        assert_eq!(
+            config.notifications.sizes,
+            NotificationSizes {
+                font_size: 14,
+                width: 440,
+                max_width: 560,
+                icon_size: 48
+            }
+        );
+    }
+
+    #[test]
+    fn sizes_in_range_are_applied_and_rounded() {
+        let (config, warnings) = parse(
+            "[appearance]\nfont_size = 14\nbar_width = 56.4\nedge_width = 0\n\
+             [notifications]\nfont_size = 16\nwidth = 480\nmax_width = 640\nicon_size = 64\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(
+            config.theme.sizes,
+            Sizes {
+                font_size: 14,
+                bar_width: 56,
+                edge_width: 0
+            }
+        );
+        assert_eq!(
+            config.notifications.sizes,
+            NotificationSizes {
+                font_size: 16,
+                width: 480,
+                max_width: 640,
+                icon_size: 64
+            }
+        );
+    }
+
+    #[test]
+    fn sizes_out_of_range_or_not_numbers_keep_their_defaults() {
+        let (config, warnings) = parse(
+            "[appearance]\nfont_size = 4\nbar_width = 200\nedge_width = -1\n\
+             [notifications]\nfont_size = \"big\"\nwidth = 100\nicon_size = 0\n",
+        );
+        assert_eq!(config.theme.sizes, Sizes::default());
+        assert_eq!(config.notifications.sizes, NotificationSizes::default());
+        assert_eq!(warnings.len(), 6, "{warnings:?}");
+    }
+
+    #[test]
+    fn notification_max_width_below_width_is_the_width() {
+        let (config, warnings) = parse("[notifications]\nwidth = 500\nmax_width = 450\n");
+        assert_eq!(config.notifications.sizes.width, 500);
+        assert_eq!(config.notifications.sizes.max_width, 500);
+        assert_eq!(warnings.len(), 1);
+    }
+
+    #[test]
+    fn notification_width_above_the_default_max_raises_it_silently() {
+        let (config, warnings) = parse("[notifications]\nwidth = 600\n");
+        assert_eq!(config.notifications.sizes.max_width, 600);
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+
+    #[test]
+    fn sizes_survive_an_invalid_theme() {
+        let (config, _) = parse("[appearance]\nbar_width = 48\n[colors]\nbg = \"nope\"\n");
+        assert_eq!(config.theme.colors, Theme::default().colors);
+        assert_eq!(config.theme.sizes.bar_width, 48);
+    }
+
+    #[test]
+    fn sizes_reach_the_ui_payloads() {
+        let config = parse("[appearance]\nedge_width = 0\n").0;
+        assert_eq!(
+            config.theme.to_ui()["sizes"],
+            json!({ "font_size": 12, "bar_width": 40, "edge_width": 0 })
+        );
+        assert_eq!(
+            config.notifications.to_ui()["sizes"],
+            json!({ "font_size": 14, "width": 440, "max_width": 560, "icon_size": 48 })
+        );
+    }
+
+    #[test]
     fn primary_outputs_in_order() {
         let (config, _) = parse("[outputs]\nprimary = [\"DP-1\", \"HDMI-A-1\", 3]\n");
         assert_eq!(config.outputs.primary, vec!["DP-1", "HDMI-A-1"]);
@@ -409,7 +716,10 @@ mod tests {
         assert!(warnings.is_empty());
         assert_eq!(
             config.notifications.to_ui(),
-            json!({ "timeouts": { "low": 1500, "normal": 4000, "critical": 30000 } })
+            json!({
+                "timeouts": { "low": 1500, "normal": 4000, "critical": 30000 },
+                "sizes": { "font_size": 14, "width": 440, "max_width": 560, "icon_size": 48 }
+            })
         );
     }
 

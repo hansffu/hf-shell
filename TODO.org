@@ -216,7 +216,7 @@ User decisions: history and do not disturb are UI state (lost on a UI restart: "
 ** DONE Notification server (Quickshell.Services.Notifications)      :preserve:
 Depends: M1 primary output
 - [X] Own =org.freedesktop.Notifications= (=services/Notifications.qml=); =keepOnReload= covers QML hot reload only (same process): replayed objects come back as read records, no popups. A UI process restart loses the server, its objects and ids (decided: fine)
-- [X] History: newest first, cap 80 (dropped live ones are =expire()=d); a replacement (property change of a tracked object, coalesced) updates in place, moves to top, unread, re-pops; snapshot fields; =read= / =resolved=; a closed one keeps its record without actions
+- [X] History: newest first, cap 80 (dropped live ones are =expire()=d); a replacement (property change of a tracked object, coalesced) updates in place, moves to top, unread, re-pops (M5d: a shown popup updates in place instead); snapshot fields; =read= / =resolved=; a closed one keeps its record without actions
 - [X] DND toggle: store silently (record + badge, no popup) :fix:
 - [X] Popups: max 5 newest-first; low 6 s, normal 10 s, critical never; app =expire_timeout= ignored
 - [X] Countdown pauses while hovered or the user is idle: =IdleMonitor= (ext-idle-notify, 60 s, inhibitors ignored) :fix:. No "activity seen" guard (ext-idle-notify starts counting at UI start): if the user stays away across a UI restart, popups pause after 60 s instead of running out
@@ -226,7 +226,7 @@ Depends: M1 primary output
 - [ ] Identical replacement (same replaces-id, nothing changed) emits no property change in Quickshell 0.3: no re-popup, no move to top
 - [ ] Image data (image-data hint): Quickshell's qsimage URL dies with the object, so a centre card first drawn after the notification closed falls back to the app icon; a replacement with new image data may keep the same URL (no imageChanged), so the snapshot keeps the old picture. hintsChanged is not watched on purpose (progress-only updates would re-pop as unread)
 - [ ] Malformed entities in bodies stay literal (&#1114112;, &#12ab;); no longer e2e-tested (edge case, dropped in the test-speed pass)
-- [ ] =transient= hint not honoured (transient notifications are kept in the history); hints-only changes (e.g. progress value) ignored
+- [ ] =transient= hint not honoured (transient notifications are kept in the history); hints-only changes (e.g. progress value) ignored (M5d: separate task, see "Later (separate task, user)")
 - [ ] Idle pause (IdleMonitor) and its niri support: manual check (user)
 - [ ] Manual check (user): blueman-applet (and other apps) no longer show their own popups; real notify-send/Slack/Firefox with actions and images
 ** DONE Notification card                                            :preserve:
@@ -366,7 +366,7 @@ frame's shadow into the hole; cards are lighter rounded rows inside it.
 - [X] Capped at the hole's height less the tail: a taller stack is cut at the bottom, newest stay
 - [X] Cards: =flat= =NotificationCard= (opaque =surfaceRaised= rows, radius 12, 8 px gap, 10 px padding, urgency as a short inset bar, countdown along the bottom, close button beside the title)
 - [X] Give each popup card a soft shadow that follows its rounded corners and moves with the card. Keep the card fill opaque so the shadow reads along the edges.
-- [X] Card animations (a =ListView=): a new card drops in from behind the top edge and pushes the others down; exits per kind (=Notifications.exitKinds=, set with each =popups= change): dismiss (close button, action, app, centre) slides off right under the edge, timeout (and the oldest beyond five) rises 28 px and fades, then the gap closes (=delayRemove=, =removeDisplaced=); the last card timed out or cleared goes up with the container; the last dismissed slides out first, then the empty container goes (a new popup meanwhile keeps it open); a replaced popup goes at once and its new one drops in
+- [X] Card animations (a =ListView=): a new card drops in from behind the top edge and pushes the others down; exits per kind (=Notifications.exitKinds=, set with each =popups= change): dismiss (close button, action, app, centre) slides off right under the edge, timeout (and the oldest beyond five) rises 28 px and fades, then the gap closes (=delayRemove=, =removeDisplaced=); the last card timed out or cleared goes up with the container; the last dismissed slides out first, then the empty container goes (a new popup meanwhile keeps it open); a replaced popup goes at once and its new one drops in (M5d: updates in place)
 - [X] Input and =ui inspect= targets follow the animated card positions; leaving cards take no input and report no targets; cut-off targets are null (nork)
 - [X] Input: only the visible cards (cut to the sliding container); cards above the outside catcher, so they work while a panel is open on their output. With a panel open on another output the popup bar catches outside clicks itself (no scrim there): a scrim and the Overlay bar stack in compositor order. Measured on 0ef17a7: popup first -> the scrim ate the card click and closed the panel; panel first -> the card took it, the panel stayed. User (2026-12-02): cards always work, the panel stays :new:
 - [X] Countdowns moved from the cards to =Notifications= (remaining per serial, one 100 ms timer, hovered serials): one stack whichever bar draws it; the leaving container shows frozen copies (no input, no countdown) (nork) :new:
@@ -388,6 +388,49 @@ Code review (nork): approved after round 5 (user extended the 3-round cap: new b
 - [ ] nix-dots: drop any =^hf-shell-notifications$= layer rule (the user's checkout)
 - [ ] Manual check (user, real niri): container blur/seams with the frame, fullscreen behaviour while popups show
 - [ ] At the e2e's 1280 px the notch's right tail and the container's left tail meet in a sharp cusp when both show (not on 1440p+ outputs)
+
+* DONE M5d Notification polish                                               :new:
+User request (2026-12-04): "The text is too small on my big 40 inch 5k ultrawide monitor (other pc). Also, check the untracked file with notification samples. They should all work." That output runs niri scale 1.25; the user: "It should be configurable (entire bar should scale)", and (to sniggit) the text is "just smaller than all other text on my screen and the notification area is so small on the big screen that it's easy to miss".
+** DONE UI scale
+- [X] =[appearance] scale= (0.5..=3, default 1; out of range / not a number: ignored with a warning; independent of the theme reset), unit tests
+- [X] The UI process gets =QT_SCALE_FACTOR= = scale, always (an inherited one doesn't size the shell); a change restarts the UI at once (no backoff), losing UI state as any UI restart (unit test on the env; e2e: scale 1.5 -> new UI, strip reserves 60 px and is drawn 60 px wide, popups; back to 1 -> 40 px; snapshot 16a)
+- [X] Apps the shell starts (=AppLauncher=, screen toolkit) don't inherit the shell's =QT_SCALE_FACTOR= (=AppLauncher.childEnvironment=: the session's own value, passed by the backend as =HF_SHELL_SESSION_QT_SCALE_FACTOR=, or unset; unit test; e2e runs with a session QT_SCALE_FACTOR=1.25 and the launched settings app logs 1.25 while the shell draws at 1 (red with the unset-only launcher)) (ragtooth)
+- [X] The centre keeps the output it opened on (=PanelState.current= clears while it closes; its width/height budget mustn't jump) (ragtooth)
+- [X] Composes with the output scale (checked by hand: output scale 1.25 at 2560x1440 + scale 1.2 -> 48 logical px strut, crisp text)
+- [X] Docs: README (Theming), AGENTS contract (strut sizes at scale 1), GLOSSARY (UI scale)
+- [ ] Manual check (user, real niri): =scale= on the 5k2k output; niri layer rules unaffected (namespaces unchanged)
+** DONE Sizes (user, 2026-12-04, via sniggit: "I still want configurable options for anything size related"; "it should all scale with niri scaling, so the default config looks decent on all screens, just some overrides"; "bar and border should be configurable. Border should also be possible to disable by setting to 0")
+- [X] Keys, logical px before =scale=, whole px, out of range / not a number -> default + warning, not reset by an invalid theme (unit tests): =[appearance] font_size= 8..=32 (12), =bar_width= 28..=96 (40), =edge_width= 0..=32 (7, 0 = none); =[notifications] font_size= 8..=32 (14; title +2, app line -2), =width= 280..=1200 (440), =max_width= width..=1200 (560; set below width -> width + warning; unset -> never below width), =icon_size= 16..=128 (48)
+- [X] Live: appearance sizes in =state.theme=, notification sizes in =state.notifications=; no UI restart (e2e: same UI pid)
+- [X] Struts: recreated when a size changes (=Variants= keyed by it): a changed =exclusiveZone= on the existing transparent strut never reached the compositor (seen red: rect stayed 40); no edge struts at =edge_width = 0=
+- [X] Edge 0: hole = bar..screen edges, square corners; frame path opens the hole past the screen so the shadow falls from the strip only; mask/blur follow; notch, popups and panels meet the screen edges square, panels keep their bar tails (sniggit's mock; =Geo.placed= =edgeTail=, =edgeless= on Notch/Popups) (e2e: container tails [0,0], clock panel top 0 / cT 0 / aB > 0; rect "56 0 1224 720", wallpaper where the edges were, buttons 56 wide, popup container at the screen's corner with 480 px cards; snapshot 16b; defaults again "40 7 ..." with the same pid)
+- [X] Card width rule from the output's logical width (frame shown or not), same in popups and centre (the centre's section adds its 32 px padding) ; capped at half the output (a large width at a large scale, e.g. 1200 on 1920 at scale 2 -> 480)
+- [X] Hole corners with no edges: all square (=Theme.frameRadius= 0; user via sniggit: square where the bar meets the screen's top and bottom)
+- [ ] Per-output size overrides, if needed (user: "let's wait with per-screen to see if it's needed")
+- [ ] At a large =scale= on a short output the bar's bottom group hides (existing compact rule, e.g. 1280x720 at 1.5 = 480 px); the user's outputs stay far from it
+** DONE Notification cards (design: sniggit)
+- [X] Theme roles: title 16 px DemiBold, body 14 px (line height 1.2), app line 12 px in fg at 80 % (Stylix muted was ~1.9:1 on the card); Qt's application font is its own 9 pt fallback under Quickshell (checked), so fixed sizes
+- [X] Width 440, 11 % of the output's width on wide outputs, at most 560 (popups and centre); icon 48 (source size x device pixel ratio); padding 16; urgency bar 4 px
+- [X] App line: app name (hidden when it is already the title) + close button; centre adds when it came ("now", "N min", "hh:mm", "d MMM"; one minute tick in =Notifications=, refreshed when the centre opens); no app line: the close button beside the title
+- [X] Clamps: title 2 lines; body 6 (popup) / 4 (centre)
+- [X] Centre cards look like the popups (flat, rounded, inset urgency bar, one step lighter than the section box); text column at the same x with or without the urgency bar (sniggit review)
+- [X] Actions side by side (up to three, equal widths) when every label fits, else one per row
+- [X] e2e: app line in popups and centre ("HF Alarm|now"), two actions in one row, no app line without an app name, the long sample body not truncated, container 460 wide; snapshot 14c (samples) inspected with 14a/14b
+** DONE Samples (=temp/notification-examples.md=, untracked, kept)
+- [X] All 21 run with real notify-send 0.8.8 against the e2e shell: delivered and drawn; =\n= in bodies is unescaped by notify-send (line breaks), =-p= ids, =-r= replacements, =-A= actions, burst (5 popups, 15 records), long title, invalid icon fallback, unicode text (glyphs depend on fonts; the e2e has DejaVu only)
+- [X] Not honoured (user, 2026-12-04: "a separate task"): see Later
+** DONE Replacement in place (user on the progress sample: animating in "looks ugly")
+- [X] A replacement (=-r=) of a shown popup keeps its card: same serial, no exit, no drop-in, same place in the stack; content changes in place, the countdown restarts at its (new urgency's) total; the record still goes unread to the top of the centre. Popup gone: a new card pops as before
+- [X] A height change animates (=moveMs=, OutCubic; only for a moment after a replacement: a new card's own settling still snaps); the cards below go to their new slots with their own animation (heights reported as targets); the container's edge follows the resizing card frame by frame (no lagging animation; checked with a debug log over the e2e run: edge = card bottom on all 38 resize frames); card content is top-anchored so text keeps its layout meanwhile
+- [X] e2e: same serial and no exit for the replaced "Build finished" popup; the replaced Slack sample keeps index 3 with the new body and a restarted countdown; snapshot 14c shows it after the replacement
+- [X] Review (ragtooth): content that grows ahead of the card is clipped to the card's content area (above the countdown; shadow outside), revealed as it grows: e2e grows the title-only card under a newer one (body + two actions), =container.spillFrames= 0 (red before the clip), in-flight 14d and settled 14e captures; the countdown check first waits until it ran below 9 s (red with the reset alone disabled); the unreachable "replaced" exit kind removed
+** TODO Later (separate task, user)
+- [ ] Honour the app's =expire_timeout= (=-t 2000=: its countdown; =-t 0=: until closed; -1: config), reversing "ignored, as in AGS"
+- [ ] =transient= hint: popup only, never in the centre or the unread count; dropped (expired) when its popup goes; with DND: expired at once
+- [ ] Progress (=value= hint): a 6 px bar + "40%" under the body; (a shown popup's replacement updates in place since M5d); a value-only =hintsChanged= updates progress without re-pop or unread
+- [ ] Body markup: advertise =bodyMarkupSupported=; StyledText from a whitelist sanitizer (b/i/u kept, =<a>= as its text, =<img>= dropped, everything else escaped, =\n= -> =<br>=, runs of spaces -> =&nbsp;=); summary stays plain
+- [X] Popup placement: top-right, final (user: "The notifications should stay there")
+- [ ] Global =Theme.fontSize= (12 px) vs desktop text: sniggit -> bork
 
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls

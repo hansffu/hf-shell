@@ -194,8 +194,12 @@ not make layout decisions.
 - `config.toml` location and semantics (README "Theming"/"Primary output",
   tests in `src/config.rs`), `HF_SHELL_THEME_CONFIG`, `HF_SHELL_ICON_THEME`.
 - Layer namespace `hf-shell-bar`: the frame, anchored on all four edges,
-  not exclusive; `hf-shell-strut` surfaces reserve 40 logical px on the left
-  and 7 logical px on the other edges. Notification popups and the OSD are
+  not exclusive; `hf-shell-strut` surfaces reserve `[appearance] bar_width`
+  (default 40) logical px on the left and `edge_width` (default 7; 0: no
+  edge struts) on the other edges, at `scale = 1` (the default; the scale
+  is the UI's `QT_SCALE_FACTOR` and multiplies them, a fraction dropped:
+  60/10 at 1.5). `ui inspect` reports Qt units (compositor
+  logical px / scale). Notification popups and the OSD are
   drawn in `hf-shell-bar` (no `hf-shell-notifications` surface since M5c).
 
 ## Testing and visual review
