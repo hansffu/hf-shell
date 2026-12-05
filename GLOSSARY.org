@@ -51,8 +51,9 @@ live in AGENTS.md and the code.
   drops out of the top edge with the first popup and goes back with the
   last.
 - Notification popup :: A notification card in the popup container on the
-  primary output, counting down (by default low 6 s, normal 10 s, critical
-  until closed; =[notifications.timeouts]=); hovering or being away pauses it. At most five, newest first.
+  primary output. The app can set a countdown or keep it until closed.
+  Without an app timeout, the configured urgency defaults apply. Hovering
+  or being away pauses the countdown. At most five, newest first.
 - Notification card :: One notification as drawn in a popup or the
   centre: image, app line, title, body, actions, close button; urgency on
   its left edge.
@@ -63,6 +64,8 @@ live in AGENTS.md and the code.
   change restarts the UI).
 - Notification centre :: The panel of the notification bar button: unread
   notifications by urgency, then the history; do not disturb and clear.
+- Dismiss all :: The button above a stack of two or more notification popups.
+  It dismisses the open popups and keeps their history entries.
 - History :: The notifications received since the UI started (at most 80,
   newest first), read or unread, kept after their popup or the app closed
   them. Not kept across UI restarts.

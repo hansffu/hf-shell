@@ -17,8 +17,8 @@ import qs.theme
 // container (Popups) share one backdrop, with no seams. Anchored on all
 // four edges and not exclusive; Struts reserve the space. Blur: the frame
 // (output minus the rounded hole) plus the panel's, the notch's and the
-// container's shapes. Input: the frame, the panel's content and the popup
-// cards; the hole and its shadow pass clicks through.
+// container's shapes. The frame, panel content, popup cards and Dismiss all
+// button take input. The hole and its shadow pass clicks through.
 PanelWindow {
     id: bar
 
@@ -54,8 +54,7 @@ PanelWindow {
     // before the backend's theme (and background_opacity) arrives. Always ask
     // for an alpha channel so later opacity changes can take effect.
     surfaceFormat.opaque: false
-    // Input: the frame, the panel's content (not its tails, not the
-    // notch) and the popup cards (not the container around them). The
+    // Input covers the frame, the panel's content, popup cards and Dismiss all. The
     // same rounded hole as the blur, so the painted inner corners take
     // input. While a panel is open here (or elsewhere, with the popups
     // here): the whole output, so a click outside it dismisses it
@@ -92,6 +91,9 @@ PanelWindow {
         }
         RectRegion {
             rect: popups.cardRects[4] ?? null
+        }
+        RectRegion {
+            rect: popups.dismissAllRect
         }
         Region {
             width: bar.catchesOutside ? bar.width : 0
@@ -561,7 +563,7 @@ PanelWindow {
                 radius: Theme.frameRadius,
                 hole: { x: bar.hole.x, y: bar.hole.y, width: bar.hole.width, height: bar.hole.height },
                 // What takes input: the frame and an open panel's content.
-                inputParts: (bar.frameShown ? ["frame"] : []).concat(panelHost.inputRect.width > 0 ? ["panel"] : [], popups.cardRects.length > 0 ? ["popups"] : [], bar.catchesOutside ? ["outside"] : [])
+                inputParts: (bar.frameShown ? ["frame"] : []).concat(panelHost.inputRect.width > 0 ? ["panel"] : [], popups.cardRects.length > 0 || popups.dismissAllRect ? ["popups"] : [], bar.catchesOutside ? ["outside"] : [])
             })
     }
     Component.onDestruction: {

@@ -69,8 +69,10 @@ hf-shell is the notification server (`org.freedesktop.Notifications`, via
 Quickshell). Popups show at the top right of the primary output, newest
 first (at most five), in one container that drops out of the frame's
 top-right corner (part of the frame: same colour, blur and shadow; above
-fullscreen windows while popups show): low urgency for 6 s, normal for 10 s, critical until
-closed by default (configurable, below); the app's own timeout is ignored.
+fullscreen windows while popups show). A positive app timeout is in
+milliseconds (`notify-send -t 2000` shows a popup for 2 s), and zero keeps
+the popup until closed. With no app timeout or `-1`, the configured urgency
+defaults apply (low 6 s, normal 10 s, critical until closed).
 A new card drops in at the top; a dismissed one slides off to the right, a
 timed-out one rises and fades; the last one goes up with the container.
 A card shows the app's name above the title (16 px), the body (14 px, up to
@@ -105,6 +107,8 @@ What is kept where:
   still work from the centre.
 - The popup's close button dismisses it at the app; a centre card's close
   button also deletes it from the history.
+- **Dismiss all** appears above a stack of two or more popups. It dismisses
+  them at their apps and keeps their history entries as read.
 - Clear history (and the 80-entry limit) closes still-open notifications at
   the app as *expired* (reason 1) instead of leaving them open unseen.
 - History and do not disturb live in the UI: a UI restart (crash,

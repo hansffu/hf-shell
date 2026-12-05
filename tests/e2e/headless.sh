@@ -997,7 +997,7 @@ c_id=$(notify_send "HF Alarm" "Disk almost full" "" 2) || true
 check "critical: no countdown" wait_for 5 popup_field_is '.[0] | "\(.id)|\(.urgency)|\(.timeout)"' "$c_id|critical|0"
 check "...a new card goes on top, the others are pushed down" wait_for 5 ui_field_is ".notifications | .settled and (.popups[] | select(.id == $a_id) | .targets.close.y) > ${a_y:-0}" true
 check "...the container's edge never cut through a card meanwhile" ui_field_is '.notifications.container.cutFrames' 0
-check "input only on the cards: one region per popup, not the gaps" wait_for 5 ui_field_is ".notifications | .container.inputRects == (.popups | length) and ([.popups[].id] | index($a_id) != null and index($c_id) != null)" true
+check "popup input covers the cards and Dismiss all" wait_for 5 ui_field_is ".notifications | .container.inputRects == ((.popups | length) + 1) and ([.popups[].id] | index($a_id) != null and index($c_id) != null)" true
 check "...in the frame's input" ui_field_is '.bars[0].frame.inputParts | index("popups") != null' true
 check "history: newest first, unread" ui_field_is '.notifications | "\(.unread)|\(.records | map(.summary) | join(","))"' '3|Disk almost full,Build finished again,Low priority'
 check "...popups settled" wait_for 5 ui_field_is .notifications.settled true
@@ -1090,6 +1090,14 @@ for sample_id in $long_id $build_id $title_id $cal_id; do
     --method org.freedesktop.Notifications.CloseNotification "$sample_id" >/dev/null || true
 done
 check "...(closed by their apps, the container went)" wait_for 10 ui_field_is '.notifications.container' null
+# D-Bus expire_timeout, as sent by notify-send -t (milliseconds).
+timed_id=$(notify_send "HF Test" "App timeout" "" 1 "[]" "" 0 2000) || true
+check "an explicit 2000 ms starts a two-second countdown" wait_for 3 popup_field_is ".[] | select(.id == $timed_id) | .timeout" 2000
+notify_send "HF Test" "App timeout" "" 1 "[]" "" "$timed_id" 0 >/dev/null || true
+check "a timeout-only replacement with zero stops the countdown" wait_for 3 popup_field_is ".[] | select(.id == $timed_id) | .timeout == 0 and .remaining == 0" true
+notify_send "HF Test" "App timeout" "" 1 "[]" "" "$timed_id" 2000 >/dev/null || true
+check "a positive replacement starts the countdown again" wait_for 3 popup_field_is ".[] | select(.id == $timed_id) | .timeout == 2000 and .remaining > 0" true
+check "the app timeout hides the popup and keeps the record live" wait_for 4 ui_field_is ".notifications | (.popups | map(.id) | index($timed_id)) == null and (.records[] | select(.id == $timed_id) | .resolved == false)" true
 # Timeouts from a config reload apply to new popups; shown ones keep theirs.
 n1_id=$(notify_send "HF Test" "Before the reload" "" 1) || true
 check "a normal popup counts down from 10 s" wait_for 5 popup_field_is ".[] | select(.id == $n1_id) | .timeout" 10000
@@ -1101,13 +1109,18 @@ check "...a new one has none" wait_for 5 popup_field_is ".[] | select(.id == $n2
 write_config 305020 ff8800
 check "...(normal back to 10 s)" wait_for 5 ui_field_is .notifications.timeouts.normal 10000
 check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
-popup_click ".[] | select(.id == $n2_id) | .targets.close" || true
-check "...(closed)" wait_for 5 popup_field_is "map(.id) | index($n2_id)" null
-check "...(settled)" wait_for 5 ui_field_is .notifications.settled true
-popup_click ".[] | select(.id == $n1_id) | .targets.close" || true
-check "...(both closed, the container went)" wait_for 5 ui_field_is '.notifications.container' null
+check "the popup stack has a Dismiss all button" ui_field_is '.notifications.container.dismissAll != null' true
+frame_shot 14f-dismiss-all-popups "$(awk -v s="$snap_scale" -v w="$logical_width" 'BEGIN { printf "%dx%d+%d+0", 520 * s, 300 * s, (w - 520) * s }')"
+dismiss_all_xy=$(hf --json ui inspect | jq -er '.notifications.container.dismissAll | "\(.x) \(.y)"') || true
+# shellcheck disable=SC2086 # "x y"
+click $dismiss_all_xy || true
+check "Dismiss all removes the popup stack" wait_for 4 ui_field_is '.notifications.container' null
+check "...both popups are dismissed at their apps (reason 2)" notify_signal_seen NotificationClosed "$n1_id" 'uint32 2'
+check "...including the popup without a countdown" notify_signal_seen NotificationClosed "$n2_id" 'uint32 2'
+check "...their history remains, and an older notification is still live" ui_field_is ".notifications.records | (map(select(.id == $n1_id or .id == $n2_id)) | length == 2 and all(.[]; .read and .resolved)) and any(.[]; .id == $timed_id and (.resolved == false))" true
 c_id=$(notify_send "HF Alarm" "Disk almost full" "" 2) || true
 check "...(a critical popup again, for the primary output step)" wait_for 5 popup_field_is '.[0].id' "$c_id"
+check "a single popup uses its own close button" ui_field_is '.notifications.container.dismissAll' null
 
 # --- Brightness OSD (backend: fake /sys/class/backlight) -------------------
 check "no backlight device; the volume OSDs went after 1.4 s" ui_field_is .osd null

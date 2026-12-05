@@ -504,11 +504,11 @@ upower_mock_start() {
 upower() { python3 "$HF_E2E_UPOWER_MOCK" "$@"; }
 
 # Notifications to the UI's server on the private session bus. Prints the id.
-notify_send() { # app summary body urgency(0-2) [actions] [extra hints] [replaces-id]
+notify_send() { # app summary body urgency(0-2) [actions] [extra hints] [replaces-id] [timeout-ms]
   gdbus call --session --dest org.freedesktop.Notifications \
     --object-path /org/freedesktop/Notifications \
     --method org.freedesktop.Notifications.Notify \
-    "$1" "${7:-0}" "" "$2" "$3" "${5:-[]}" "{'urgency': <byte $4>${6:+, $6}}" 'int32 -1' |
+    "$1" "${7:-0}" "" "$2" "$3" "${5:-[]}" "{'urgency': <byte $4>${6:+, $6}}" "int32 ${8:--1}" |
     sed -E 's/^\(uint32 ([0-9]+),\)$/\1/'
 }
 # The server's signals (ActionInvoked, NotificationClosed) as dbus-monitor

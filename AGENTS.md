@@ -184,7 +184,8 @@ not make layout decisions.
   a `ListView` (its removals are deferred to the next layout and a removed
   first item leaves a gap at the top);
   countdowns live in `Notifications`, so the stack is the same on
-  whichever bar draws it. Input: the cards only.
+  whichever bar draws it. Input is limited to the cards and the Dismiss all
+  button.
 
 ## External contract — do not break
 

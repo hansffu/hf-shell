@@ -13,7 +13,7 @@ import Quickshell.Wayland
 //
 // Records (`records`, newest first, at most 80) are plain snapshots:
 // { key, id, obj, appName, appIcon, summary, body, desktopEntry, image,
-//   urgency: "low"|"normal"|"critical", actions: [{ id, label }],
+//   urgency: "low"|"normal"|"critical", expireTimeout, actions: [{ id, label }],
 //   receivedAt, read, resolved }. `obj` is the live Notification while it
 // is tracked; a closed one (`resolved`) keeps its record without actions.
 // Every live object has a record: dropping a record (cap, clear) expires
@@ -23,8 +23,7 @@ Singleton {
 
     readonly property int maxRecords: 80
     readonly property int maxPopups: 5
-    // Popup countdowns (ms; 0 = until closed). The app's expire_timeout is
-    // ignored, as in AGS.
+    // Default popup countdowns (ms; 0 = until closed).
     // From config.toml ([notifications.timeouts], pushed by the backend as
     // `state.notifications`); these defaults until the snapshot arrives.
     property var timeouts: ({ low: 6000, normal: 10000, critical: 0 })
@@ -119,6 +118,8 @@ Singleton {
             desktopEntry: n.desktopEntry,
             image: imageOf(n),
             urgency: urgencyName(n.urgency),
+            // Quickshell 0.3 passes through the D-Bus value in milliseconds.
+            expireTimeout: n.expireTimeout,
             actions: n.actions.map(a => ({ id: a.identifier, label: a.text })),
             receivedAt: Date.now(),
             read: false,
@@ -160,22 +161,17 @@ Singleton {
         exitLog = exitLog.concat([entry]).slice(-10);
     }
 
-    function showPopup(key: int): void {
+    function showPopup(record: var): void {
         if (dnd)
             return;
         lastSerial += 1;
         // A new key: a shown popup's replacement updates in place.
-        setPopups([{ key: key, serial: lastSerial }].concat(popups).slice(0, maxPopups), "timeout");
-        const timeout = timeouts[find(key)?.urgency] ?? 0;
-        if (timeout > 0) {
-            remaining = Object.assign({}, remaining, { [lastSerial]: timeout });
-            totals = Object.assign({}, totals, { [lastSerial]: timeout });
-        }
+        setPopups([{ key: record.key, serial: lastSerial }].concat(popups).slice(0, maxPopups), "timeout");
+        restartCountdown(lastSerial, record);
     }
 
-    function restartCountdown(serial: int): void {
-        const key = popups.find(p => p.serial === serial)?.key ?? -1;
-        const timeout = timeouts[find(key)?.urgency] ?? 0;
+    function restartCountdown(serial: int, record: var): void {
+        const timeout = record.expireTimeout < 0 ? timeouts[record.urgency] : record.expireTimeout;
         const r = Object.assign({}, remaining);
         const t = Object.assign({}, totals);
         if (timeout > 0) {
@@ -242,7 +238,9 @@ Singleton {
     }
 
     function hidePopup(key: int): void {
-        setPopups(popups.filter(p => p.key !== key), "dismiss");
+        const next = popups.filter(p => p.key !== key);
+        if (next.length !== popups.length)
+            setPopups(next, "dismiss");
     }
 
     // NotificationServer.notification: a new object (or, after a hot
@@ -256,7 +254,7 @@ Singleton {
         record.read = n.lastGeneration;
         putOnTop(record);
         if (!n.lastGeneration)
-            showPopup(record.key);
+            showPopup(record);
     }
 
     // Property changes of live objects (an app replacing its notification)
@@ -274,15 +272,16 @@ Singleton {
             const old = records.find(r => r.obj === n && !r.resolved);
             if (!old)
                 continue; // dropped meanwhile: a later replacement is a new object
-            putOnTop(snapshot(n, old.key));
+            const record = snapshot(n, old.key);
+            putOnTop(record);
             // A shown popup updates in place: same card, same place in the
             // stack, its countdown starts over (the user found a replacement
             // dropping in again "ugly", e.g. progress updates).
             const shown = popups.find(p => p.key === old.key);
             if (shown)
-                restartCountdown(shown.serial);
+                restartCountdown(shown.serial, record);
             else
-                showPopup(old.key);
+                showPopup(record);
         }
     }
 
@@ -321,9 +320,19 @@ Singleton {
 
     // A popup's close button: read, dismissed at the app; the record stays.
     function dismissPopup(key: int): void {
-        markRead(key);
-        hidePopup(key);
-        find(key)?.obj?.dismiss();
+        dismissPopups([key]);
+    }
+
+    function dismissAllPopups(): void {
+        dismissPopups(popups.map(p => p.key));
+    }
+
+    function dismissPopups(keys: var): void {
+        records = records.map(r => keys.includes(r.key) && !r.read ? Object.assign({}, r, { read: true }) : r);
+        // Start the exits together, before the objects close and lose their actions.
+        setPopups(popups.filter(p => !keys.includes(p.key)), "dismiss");
+        for (const key of keys)
+            find(key)?.obj?.dismiss();
     }
 
     // A popup ran out: only the popup goes (the app is not told, so its
@@ -407,6 +416,9 @@ Singleton {
                     root.changed(watcher.modelData);
                 }
                 function onUrgencyChanged(): void {
+                    root.changed(watcher.modelData);
+                }
+                function onExpireTimeoutChanged(): void {
                     root.changed(watcher.modelData);
                 }
                 function onImageChanged(): void {

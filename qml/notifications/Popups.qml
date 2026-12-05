@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import qs.services
 import qs.theme
+import qs.widgets
 import "../panels/PanelGeometry.js" as Geo
 
 // The notification popups in one container joined to the frame's top-right
@@ -71,7 +72,12 @@ Item {
     // for a slide.
     // Set once `rows` is complete (syncRows, release), never mid-update.
     property bool shown: false
+    property bool dismissRowShown: false
     function updateShown(): void {
+        const live = rows.filter(r => leavingKinds[r.serial] === undefined).length;
+        // Keep the row in place when the whole stack is leaving.
+        if (primary && live > 0)
+            dismissRowShown = live > 1;
         shown = primary && rows.some(r => leavingKinds[r.serial] === undefined || (leavingKinds[r.serial] === "dismiss" && !cleared));
     }
     // A clear happened since the last live card: the container leaves at once.
@@ -125,7 +131,17 @@ Item {
         Qt.callLater(checkCut);
     }
 
-    readonly property real targetHeight: Math.max(0, Math.min((cardsBottom > 0 ? cardsBottom : lastBottom) + 2 * padding, holeHeight - Theme.panelTail))
+    property real dismissRowHeight: dismissRowShown ? dismissAll.height + gap : 0
+    Behavior on dismissRowHeight {
+        enabled: stack.out && stack.shown
+        NumberAnimation {
+            id: dismissRowAnimation
+
+            duration: stack.moveMs
+            easing.type: Easing.OutCubic
+        }
+    }
+    readonly property real targetHeight: Math.max(0, Math.min((cardsBottom > 0 ? cardsBottom : lastBottom) + 2 * padding + dismissRowHeight, holeHeight - Theme.panelTail))
     // Follows the card slots, which are animated already (drop in, gaps
     // closing), so the edge never lags behind a card; only a jump down (the
     // bottom card gone, nothing moves up) is animated. At once while not
@@ -167,7 +183,7 @@ Item {
     property int spillFrames: 0
     function checkCut(): void {
         const cap = holeHeight - Theme.panelTail;
-        if (out && cardsBottom + 2 * padding <= cap && cardsBottom + padding > shapeHeight + 0.5)
+        if (out && cardsBottom + 2 * padding + dismissRowHeight <= cap && cardsBottom + padding + dismissRowHeight > shapeHeight + 0.5)
             cutFrames += 1;
     }
     onShapeHeightChanged: checkCut()
@@ -186,7 +202,7 @@ Item {
     // At rest: out, no card moving (exits, drop-ins, gaps closing), every
     // image resolved.
     readonly property bool settled: {
-        if (!shown || mode !== "" || exiting > 0 || heightAnimation.running || shapeHeight !== targetHeight)
+        if (!shown || mode !== "" || exiting > 0 || heightAnimation.running || dismissRowAnimation.running || shapeHeight !== targetHeight)
             return false;
         // Every card in its slot, nothing moving.
         void layoutRevision;
@@ -382,10 +398,10 @@ Item {
     }
 
     // A rect in stack coordinates cut to the visible container, or null.
-    function visiblePart(x: real, y: real, w: real, h: real): var {
+    function visiblePart(x: real, y: real, w: real, h: real, topInset: real): var {
         const v = visibleRect;
         const left = Math.max(x, v.x), right = Math.min(x + w, v.x + v.width);
-        const top = Math.max(y, v.y), bottom = Math.min(y + h, v.y + v.height);
+        const top = Math.max(y, v.y + topInset), bottom = Math.min(y + h, v.y + v.height);
         return right > left && bottom > top ? { x: Math.round(left), y: Math.round(top), width: Math.round(right - left), height: Math.round(bottom - top) } : null;
     }
 
@@ -397,12 +413,16 @@ Item {
         const rects = [];
         for (const item of liveCards()) {
             const p = item.mapToItem(stack, 0, 0);
-            const r = visiblePart(p.x, p.y, item.width, item.height);
+            const r = visiblePart(p.x, p.y, item.width, item.height, cardViewport.topInset);
             if (r)
                 rects.push(r);
         }
         return rects;
     }
+    readonly property var dismissAllRect: dismissAll.visible && dismissAll.enabled
+        && dismissAll.y >= 0 && dismissAll.y + dismissAll.height <= dismissViewport.height
+        ? { x: visibleRect.x + dismissAll.x, y: visibleRect.y + dismissAll.y, width: dismissAll.width, height: dismissAll.height }
+        : null
 
     // The last open/close (`ui inspect`): start fraction and time, and
     // geometry samples at fixed progress values, at the container's current
@@ -420,7 +440,13 @@ Item {
     function inspect(): var {
         if (!drawn)
             return null;
-        return { mode: mode, progress: progress, settled: settled, rect: rectAt(slide), inputRects: cardRects.length, cutFrames: cutFrames, spillFrames: spillFrames };
+        const button = dismissAllRect;
+        return {
+            mode: mode, progress: progress, settled: settled, rect: rectAt(slide),
+            inputRects: cardRects.length + (button ? 1 : 0),
+            dismissAll: button ? { x: Math.round(button.x + button.width / 2), y: Math.round(button.y + button.height / 2) } : null,
+            cutFrames: cutFrames, spillFrames: spillFrames
+        };
     }
 
     // The live cards that show, with the targets that can be clicked
@@ -432,12 +458,12 @@ Item {
             if (!card.record)
                 continue;
             const p = item.mapToItem(stack, 0, 0);
-            if (!visiblePart(p.x, p.y, item.width, item.height))
+            if (!visiblePart(p.x, p.y, item.width, item.height, cardViewport.topInset))
                 continue;
             const t = card.targets();
             const map = q => {
                 const s = card.mapToItem(stack, q.x, q.y);
-                return visiblePart(s.x, s.y, 1, 1) ? { x: Math.round(s.x), y: Math.round(s.y) } : null;
+                return visiblePart(s.x, s.y, 1, 1, cardViewport.topInset) ? { x: Math.round(s.x), y: Math.round(s.y) } : null;
             };
             cards.push({
                 key: card.record.key,
@@ -463,13 +489,45 @@ Item {
         return cards;
     }
 
-    // The cards slide with the container, cut at the top edge, at its
-    // bottom and at the right edge (a dismissed card slides under it).
     Item {
+        id: dismissViewport
+
         x: stack.visibleRect.x
         y: stack.visibleRect.y
         width: stack.visibleRect.width
-        height: stack.visibleRect.height
+        // Clip the button as the row slides out of the top edge or shrinks.
+        height: Math.min(stack.visibleRect.height, cardViewport.topInset)
+        clip: true
+        visible: stack.drawn !== null && height > 0
+
+        Button {
+            id: dismissAll
+
+            // Place the trailing × over the cards' close buttons.
+            x: parent.width - 2 * stack.padding - width
+            y: stack.slide + stack.gap
+            text: "Dismiss all"
+            icon: "window-close-symbolic"
+            border.width: 0
+            LayoutMirroring.enabled: true
+            LayoutMirroring.childrenInherit: true
+            enabled: stack.primary && Notifications.popups.length > 1
+            Accessible.role: Accessible.Button
+            Accessible.name: text
+            onClicked: Notifications.dismissAllPopups()
+        }
+    }
+
+    // The cards slide with the container, cut below the dismiss row, at its
+    // bottom and at the right edge (a dismissed card slides under it).
+    Item {
+        id: cardViewport
+
+        readonly property real topInset: Math.max(0, stack.slide + stack.dismissRowHeight)
+        x: stack.visibleRect.x
+        y: stack.visibleRect.y + topInset
+        width: stack.visibleRect.width
+        height: Math.max(0, stack.visibleRect.height - topInset)
         clip: true
         visible: stack.drawn !== null
 
@@ -477,7 +535,7 @@ Item {
             id: cards
 
             x: stack.padding
-            y: stack.slide + stack.padding
+            y: stack.slide + stack.padding + stack.dismissRowHeight - cardViewport.topInset
             width: stack.cardWidth
 
             Repeater {

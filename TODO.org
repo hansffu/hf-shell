@@ -218,7 +218,7 @@ Depends: M1 primary output
 - [X] Own =org.freedesktop.Notifications= (=services/Notifications.qml=); =keepOnReload= covers QML hot reload only (same process): replayed objects come back as read records, no popups. A UI process restart loses the server, its objects and ids (decided: fine)
 - [X] History: newest first, cap 80 (dropped live ones are =expire()=d); a replacement (property change of a tracked object, coalesced) updates in place, moves to top, unread, re-pops (M5d: a shown popup updates in place instead); snapshot fields; =read= / =resolved=; a closed one keeps its record without actions
 - [X] DND toggle: store silently (record + badge, no popup) :fix:
-- [X] Popups: max 5 newest-first; low 6 s, normal 10 s, critical never; app =expire_timeout= ignored
+- [X] Popups: max 5 newest-first; default low 6 s, normal 10 s, critical until closed. Explicit app timeouts override these defaults (M5e)
 - [X] Countdown pauses while hovered or the user is idle: =IdleMonitor= (ext-idle-notify, 60 s, inhibitors ignored) :fix:. No "activity seen" guard (ext-idle-notify starts counting at UI start): if the user stays away across a UI restart, popups pause after 60 s instead of running out
 - [X] On expiry: remove popup, keep record, no daemon dismiss (actions stay usable from the centre) :fix:
 - [X] =resolved= (closed by app, action, dismiss) removes popup, keeps record
@@ -418,19 +418,25 @@ User request (2026-12-04): "The text is too small on my big 40 inch 5k ultrawide
 - [X] e2e: app line in popups and centre ("HF Alarm|now"), two actions in one row, no app line without an app name, the long sample body not truncated, container 460 wide; snapshot 14c (samples) inspected with 14a/14b
 ** DONE Samples (=temp/notification-examples.md=, untracked, kept)
 - [X] All 21 run with real notify-send 0.8.8 against the e2e shell: delivered and drawn; =\n= in bodies is unescaped by notify-send (line breaks), =-p= ids, =-r= replacements, =-A= actions, burst (5 popups, 15 records), long title, invalid icon fallback, unicode text (glyphs depend on fonts; the e2e has DejaVu only)
-- [X] Not honoured (user, 2026-12-04: "a separate task"): see Later
+- [X] Deferred hints (user, 2026-12-04: "a separate task"): see Later
 ** DONE Replacement in place (user on the progress sample: animating in "looks ugly")
 - [X] A replacement (=-r=) of a shown popup keeps its card: same serial, no exit, no drop-in, same place in the stack; content changes in place, the countdown restarts at its (new urgency's) total; the record still goes unread to the top of the centre. Popup gone: a new card pops as before
 - [X] A height change animates (=moveMs=, OutCubic; only for a moment after a replacement: a new card's own settling still snaps); the cards below go to their new slots with their own animation (heights reported as targets); the container's edge follows the resizing card frame by frame (no lagging animation; checked with a debug log over the e2e run: edge = card bottom on all 38 resize frames); card content is top-anchored so text keeps its layout meanwhile
 - [X] e2e: same serial and no exit for the replaced "Build finished" popup; the replaced Slack sample keeps index 3 with the new body and a restarted countdown; snapshot 14c shows it after the replacement
 - [X] Review (ragtooth): content that grows ahead of the card is clipped to the card's content area (above the countdown; shadow outside), revealed as it grows: e2e grows the title-only card under a newer one (body + two actions), =container.spillFrames= 0 (red before the clip), in-flight 14d and settled 14e captures; the countdown check first waits until it ran below 9 s (red with the reset alone disabled); the unreachable "replaced" exit kind removed
 ** TODO Later (separate task, user)
-- [ ] Honour the app's =expire_timeout= (=-t 2000=: its countdown; =-t 0=: until closed; -1: config), reversing "ignored, as in AGS"
 - [ ] =transient= hint: popup only, never in the centre or the unread count; dropped (expired) when its popup goes; with DND: expired at once
 - [ ] Progress (=value= hint): a 6 px bar + "40%" under the body; (a shown popup's replacement updates in place since M5d); a value-only =hintsChanged= updates progress without re-pop or unread
 - [ ] Body markup: advertise =bodyMarkupSupported=; StyledText from a whitelist sanitizer (b/i/u kept, =<a>= as its text, =<img>= dropped, everything else escaped, =\n= -> =<br>=, runs of spaces -> =&nbsp;=); summary stays plain
 - [X] Popup placement: top-right, final (user: "The notifications should stay there")
 - [ ] Global =Theme.fontSize= (12 px) vs desktop text: sniggit -> bork
+
+* DONE M5e Notification timeouts and Dismiss all
+- [X] Positive app =expire_timeout= sets the popup countdown in milliseconds, zero keeps the popup until closed, and -1 uses the configured urgency default. Quickshell 0.3 passes through milliseconds despite its API docs saying seconds.
+- [X] A timeout-only replacement restarts or stops the countdown in place. Hover and idle still pause it, and expiry keeps the notification live in the centre.
+- [ ] Quickshell 0.3 reports replacement through changed properties. A replacement with identical values gives the shell no signal to restart its countdown.
+- [X] Dismiss all sits above the notification popup cards when there are two or more. It dismisses the open popups together (reason 2), marking their history entries read and keeping them in the centre. The centre retains the separate Clear history action.
+- [ ] Improve the bottom crop when the popup container reaches its height cap. The existing crop can cut a card mid-line (seen with five six-line cards). Try a short fade into the container or clip at a card boundary.
 
 * TODO M6 CLI and keyboard-driven interaction
 Depends: the feature each command controls
